@@ -23,8 +23,6 @@ type MatchRecord = {
   listing_id: number;
   renter_id: string;
   lister_id: string;
-  renter_interested: boolean;
-  lister_interested: boolean;
   matched_at: string | null;
 };
 
@@ -141,6 +139,7 @@ export default function Inbox() {
   const [tab, setTab] = useState<Tab>("messages");
   const [allMessages, setAllMessages] = useState<DbMessage[]>([]);
   const [matches, setMatches] = useState<MatchRecord[]>([]);
+  const [myInterests, setMyInterests] = useState<Set<string>>(new Set()); // `${listingId}__${renterId}`
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [otherProfiles, setOtherProfiles] = useState<Record<string, string>>({}); // userId → name
   const [fetching, setFetching] = useState(true);
@@ -166,10 +165,15 @@ export default function Inbox() {
     }
   }, [otherProfiles]);
 
+  // Our own messages arrive twice: from the insert and from the live subscription
+  const addMessage = useCallback((msg: DbMessage) => {
+    setAllMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+  }, []);
+
   const fetchData = useCallback(async () => {
     if (!user) return;
 
-    const [msgsResult, matchesResult, notifsResult] = await Promise.all([
+    const [msgsResult, matchesResult, notifsResult, interestsResult] = await Promise.all([
       supabase
         .from("messages")
         .select("*, listing:listings(id, title, address, type, user_id)")
@@ -183,6 +187,7 @@ export default function Inbox() {
         .select("*, listing:listings(title, address, type, price)")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false }),
+      supabase.from("match_interests").select("listing_id, renter_id"),
     ]);
 
     if (msgsResult.data) setAllMessages(msgsResult.data as DbMessage[]);
@@ -195,6 +200,9 @@ export default function Inbox() {
           fetchOtherProfile(otherId);
         }
       }
+    }
+    if (interestsResult.data) {
+      setMyInterests(new Set(interestsResult.data.map((r) => `${r.listing_id}__${r.renter_id}`)));
     }
     if (notifsResult.data) setNotifications(notifsResult.data as Notification[]);
 
@@ -217,7 +225,7 @@ export default function Inbox() {
           .select("*, listing:listings(id, title, address, type, user_id)")
           .eq("id", raw.id)
           .single();
-        if (data) setAllMessages((prev) => [...prev, data as DbMessage]);
+        if (data) addMessage(data as DbMessage);
       })
       .subscribe();
 
@@ -251,7 +259,7 @@ export default function Inbox() {
       supabase.removeChannel(msgChannel);
       supabase.removeChannel(matchChannel);
     };
-  }, [user, loading, router, fetchData, fetchOtherProfile]);
+  }, [user, loading, router, fetchData, fetchOtherProfile, addMessage]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -319,54 +327,30 @@ export default function Inbox() {
     if (!user) return;
 
     const iAmLister = conv.listing_user_id === user.id;
-    const lister_id = conv.listing_user_id;
     const renter_id = iAmLister ? conv.other_user_id : user.id;
-    const myField = iAmLister ? "lister_interested" : "renter_interested";
 
     const existing = getMatchForConv(conv);
-    const currentlyInterested = existing
-      ? (iAmLister ? existing.lister_interested : existing.renter_interested)
-      : false;
-    const newValue = !currentlyInterested;
+    const interestKey = `${conv.listing_id}__${renter_id}`;
+    const newValue = !myInterests.has(interestKey);
 
-    // Upsert only our field — safe whether or not the other party already created the record
-    const { error } = await supabase.from("matches").upsert(
-      { listing_id: conv.listing_id, lister_id, renter_id, [myField]: newValue },
-      { onConflict: "listing_id,renter_id,lister_id" }
-    );
-    if (error) { console.error("match upsert:", error); return; }
+    // The database records only our side and decides whether it's mutual.
+    const { data, error } = await supabase.rpc("set_match_interest", {
+      p_listing_id: conv.listing_id,
+      p_renter_id: renter_id,
+      p_interested: newValue,
+    });
+    if (error) { console.error("set_match_interest:", error); return; }
 
-    // Re-fetch fresh DB state (eliminates race conditions)
-    const { data: fresh } = await supabase
-      .from("matches")
-      .select("*")
-      .eq("listing_id", conv.listing_id)
-      .eq("lister_id", lister_id)
-      .eq("renter_id", renter_id)
-      .single();
-    if (!fresh) return;
+    setMyInterests((prev) => {
+      const nextSet = new Set(prev);
+      if (newValue) nextSet.add(interestKey);
+      else nextSet.delete(interestKey);
+      return nextSet;
+    });
 
-    let result = fresh as MatchRecord;
-
-    // Set matched_at if just became mutual
-    if (fresh.renter_interested && fresh.lister_interested && !fresh.matched_at) {
-      const { data: updated } = await supabase
-        .from("matches")
-        .update({ matched_at: new Date().toISOString() })
-        .eq("id", fresh.id)
-        .select()
-        .single();
-      if (updated) result = updated as MatchRecord;
-    // Clear matched_at if one side withdrew
-    } else if ((!fresh.renter_interested || !fresh.lister_interested) && fresh.matched_at) {
-      const { data: updated } = await supabase
-        .from("matches")
-        .update({ matched_at: null })
-        .eq("id", fresh.id)
-        .select()
-        .single();
-      if (updated) result = updated as MatchRecord;
-    }
+    // No match row until interest has been mutual at least once
+    const result = (data as MatchRecord[])[0];
+    if (!result) return;
 
     setMatches((prev) => {
       const idx = prev.findIndex((m) => m.id === result.id);
@@ -388,10 +372,7 @@ export default function Inbox() {
             "Authorization": `Bearer ${session.access_token}`,
           },
           body: JSON.stringify({
-            listing_id: conv.listing_id,
-            lister_id: conv.listing_user_id,
-            renter_id: conv.listing_user_id === user.id ? conv.other_user_id : user.id,
-            listing_address: conv.listing_address,
+            match_id: result.id,
           }),
         }).catch(() => {});
       });
@@ -405,19 +386,22 @@ export default function Inbox() {
     setSending(true);
     const content = replyText.trim();
     setReplyText("");
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("messages")
       .insert({
         sender_id: user.id,
         recipient_id: selectedConv.other_user_id,
         listing_id: selectedConv.listing_id,
         content,
-        sender_email: user.email,
       })
       .select("*, listing:listings(id, title, address, type, user_id)")
       .single();
-    if (data) setAllMessages((prev) => [...prev, data as DbMessage]);
     setSending(false);
+    if (error || !data) {
+      setReplyText(content);
+      return;
+    }
+    addMessage(data as DbMessage);
 
     // Fire-and-forget email notification to recipient
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -431,7 +415,6 @@ export default function Inbox() {
         body: JSON.stringify({
           recipient_id: selectedConv.other_user_id,
           listing_id: selectedConv.listing_id,
-          listing_address: selectedConv.listing_address,
         }),
       }).catch(() => {});
     });
@@ -571,7 +554,8 @@ export default function Inbox() {
               {selectedConv ? (() => {
                 const match = getMatchForConv(selectedConv);
                 const iAmLister = selectedConv.listing_user_id === user?.id;
-                const myInterested = match ? (iAmLister ? match.lister_interested : match.renter_interested) : false;
+                const renterId = iAmLister ? selectedConv.other_user_id : user?.id;
+                const myInterested = myInterests.has(`${selectedConv.listing_id}__${renterId}`);
                 const isMutualMatch = !!match?.matched_at;
                 const otherName = isMutualMatch
                   ? (otherProfiles[selectedConv.other_user_id] ?? "A student")

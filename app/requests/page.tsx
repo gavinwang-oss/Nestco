@@ -13,7 +13,6 @@ type MyListing = { id: number; title: string | null; address: string };
 type Request = {
   id: number;
   user_id: string;
-  user_email: string;
   description: string;
   max_price: number | null;
   room_types: string[] | null;
@@ -54,11 +53,13 @@ function formatDate(dateStr: string): string {
 function RequestCard({
   req,
   isOwner,
+  ownerEmail,
   onRemove,
   onMessage,
 }: {
   req: Request;
   isOwner: boolean;
+  ownerEmail?: string;
   onRemove: (id: number) => Promise<void>;
   onMessage?: () => void;
 }) {
@@ -147,7 +148,7 @@ function RequestCard({
         </p>
         {isOwner ? (
           <p className="text-[11px] text-gray-400 truncate max-w-[160px]">
-            {req.user_email}
+            {ownerEmail}
           </p>
         ) : onMessage && (
           <button
@@ -199,7 +200,6 @@ function RequestFormModal({ onClose, onSuccess }: { onClose: () => void; onSucce
     const { error: insertError } = await supabase.from("requests").insert([
       {
         user_id: user.id,
-        user_email: user.email,
         description: description.trim(),
         max_price: maxPrice ? Number(maxPrice) : null,
         room_types: roomTypes.length > 0 ? roomTypes : null,
@@ -472,24 +472,30 @@ function MessageModal({
   const [selectedListingId, setSelectedListingId] = useState<number | null>(myListings[0]?.id ?? null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
   const { user } = useAuth();
 
   const handleSend = async () => {
     if (!user || !selectedListingId || !text.trim()) return;
     setSending(true);
-    const listing = myListings.find((l) => l.id === selectedListingId);
-    await supabase.from("messages").insert({
+    setError("");
+    const { error: sendError } = await supabase.from("messages").insert({
       sender_id: user.id,
       recipient_id,
       listing_id: selectedListingId,
       content: text.trim(),
     });
+    if (sendError) {
+      setSending(false);
+      setError("Your message couldn't be sent. Please try again.");
+      return;
+    }
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.access_token) {
       fetch("/api/notify/message", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
-        body: JSON.stringify({ recipient_id, listing_id: selectedListingId, listing_title: listing?.title, listing_address: listing?.address }),
+        body: JSON.stringify({ recipient_id, listing_id: selectedListingId }),
       }).catch(() => {});
     }
     setSending(false);
@@ -527,6 +533,7 @@ function MessageModal({
                 <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Hi! I think my place might be a good fit..."
                   className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-black/10 resize-none" />
               </div>
+              {error && <p className="text-red-500 text-xs">{error}</p>}
               <button onClick={handleSend} disabled={sending || !text.trim()}
                 className="w-full py-3 bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50">
                 {sending ? "Sending..." : "Send message"}
@@ -663,6 +670,7 @@ export default function RequestsPage() {
                   key={req.id}
                   req={req}
                   isOwner={user?.id === req.user_id}
+                  ownerEmail={user?.email}
                   onRemove={handleRemove}
                   onMessage={user && user.id !== req.user_id ? () => setMessageTarget(req.user_id) : undefined}
                 />

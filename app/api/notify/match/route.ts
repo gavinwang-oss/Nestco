@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { escapeHtml } from "@/lib/escapeHtml";
 import { supabase } from "@/lib/supabase";
 
 export async function POST(req: NextRequest) {
@@ -11,15 +12,9 @@ export async function POST(req: NextRequest) {
     const { data: { user }, error: authError } = await supabase.auth.getUser(token);
     if (authError || !user) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
 
-    const { listing_id, lister_id, renter_id, listing_title, listing_address } = await req.json() as {
-      listing_id: number;
-      lister_id: string;
-      renter_id: string;
-      listing_title?: string | null;
-      listing_address?: string | null;
-    };
+    const { match_id } = await req.json() as { match_id: string };
 
-    if (!listing_id || !lister_id || !renter_id) {
+    if (!match_id) {
       return NextResponse.json({ error: "Missing fields." }, { status: 400 });
     }
 
@@ -29,13 +24,29 @@ export async function POST(req: NextRequest) {
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
 
+    // Only email about a real match the caller is part of, and only once per match
+    const { data: match } = await serviceClient
+      .from("matches")
+      .update({ notified_at: new Date().toISOString() })
+      .eq("id", match_id)
+      .or(`lister_id.eq.${user.id},renter_id.eq.${user.id}`)
+      .not("matched_at", "is", null)
+      .is("notified_at", null)
+      .select("listing_id, lister_id, renter_id")
+      .maybeSingle();
+    if (!match) return NextResponse.json({ ok: true }, { status: 200 });
+
+    const { listing_id, lister_id, renter_id } = match;
+    const { data: listing } = await serviceClient
+      .from("listings").select("title, address").eq("id", listing_id).single();
+
     // Look up both users' emails
     const [{ data: { user: lister } }, { data: { user: renter } }] = await Promise.all([
       serviceClient.auth.admin.getUserById(lister_id),
       serviceClient.auth.admin.getUserById(renter_id),
     ]);
 
-    const listingLabel = listing_title ?? listing_address ?? `Listing #${listing_id}`;
+    const listingLabel = escapeHtml(listing?.title ?? listing?.address ?? `Listing #${listing_id}`);
     const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.nestco.ai";
 
     const emailHtml = (role: "lister" | "renter") => `

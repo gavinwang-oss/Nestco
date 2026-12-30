@@ -86,11 +86,9 @@ export default function ProfilePage() {
       age: age ? parseInt(age) : null,
       major,
       year_in_school: yearInSchool,
-      race: null,
       gender,
       bio,
       avatar_url: avatarUrl,
-      include_demographics: false,
       updated_at: new Date().toISOString(),
     }, { onConflict: "user_id" });
     setSaving(false);

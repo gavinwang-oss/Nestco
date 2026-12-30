@@ -1,7 +1,7 @@
 // Run with: node scripts/seed.js
 // Seeds 25 listings + 10 requests owned by developer@nestco.edu
 
-require("dotenv").config({ path: ".env.local" });
+process.loadEnvFile(".env.local");
 const { createClient } = require("@supabase/supabase-js");
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -14,7 +14,7 @@ if (!supabaseUrl || !serviceRoleKey) {
 
 const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-const OWNER_EMAIL = "developer@nestco.edu";
+const OWNER_EMAIL = process.env.SEED_OWNER_EMAIL ?? "developer@nestco.edu";
 
 // Realistic Berkeley-area addresses
 const addresses = [
@@ -85,7 +85,7 @@ const descriptions = [
   "Large shared room in a friendly 4-person house. Split the rent affordably. Living room, backyard, communal dinners some nights.",
 ];
 
-const genderPrefs = ["Any", "Any", "Any", "Female", "Male", "Any", "Female"];
+const genderPrefs = ["any", "any", "any", "female", "male", "any", "female"];
 
 function randomElement(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -140,7 +140,7 @@ function makeListings(userId) {
       smokers: false,
       gender_preference: randomElement(genderPrefs),
       num_roommates,
-      roommate_genders: num_roommates > 0 ? randomElement(["Mixed", "All female", "All male", "Mixed"]) : null,
+      roommate_genders: num_roommates > 0 ? randomElement(["mixed", "all female", "all male", "mixed"]) : null,
       roommate_age_min: num_roommates > 0 ? randomInt(18, 20) : null,
       roommate_age_max: num_roommates > 0 ? randomInt(24, 28) : null,
       dwinelle_distance: randomInt(5, 25),
@@ -163,7 +163,7 @@ const requestDescriptions = [
   "International student arriving in September, looking for a furnished room close to campus. Budget around $1200/month.",
 ];
 
-function makeRequests(userId, userEmail) {
+function makeRequests(userId) {
   const roomTypeOptions = [
     ["Private Room"],
     ["Private Room", "Entire Studio"],
@@ -183,7 +183,6 @@ function makeRequests(userId, userEmail) {
 
     return {
       user_id: userId,
-      user_email: userEmail,
       description,
       max_price: randomInt(900, 2200),
       room_types: roomTypeOptions[i],
@@ -220,7 +219,7 @@ async function main() {
   console.log(`Inserted ${insertedListings.length} listings.`);
 
   // Insert requests
-  const requests = makeRequests(dev.id, dev.email);
+  const requests = makeRequests(dev.id);
   const { data: insertedRequests, error: requestErr } = await supabase
     .from("requests")
     .insert(requests)

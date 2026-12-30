@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
+import { escapeHtml } from "@/lib/escapeHtml";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -136,23 +137,25 @@ Pets required: ${request.pets != null ? (request.pets ? "Yes" : "No") : "Not spe
         const { request, score, reason } = result;
         matchedCount++;
 
-        await supabase.from("notifications").insert({
+        const { error: notifyError } = await supabase.from("notifications").insert({
           user_id: request.user_id,
           type: "listing_match",
           listing_id: listing.id,
           request_id: request.id,
-          score,
+          score: Math.round(score),
           reason,
           read: false,
         });
+        if (notifyError) return; // already notified about this pair
 
-        if (request.user_email) {
-          fetch("https://api.resend.com/emails", {
+        const { data: { user: requester } } = await supabase.auth.admin.getUserById(request.user_id);
+        if (requester?.email) {
+          await fetch("https://api.resend.com/emails", {
             method: "POST",
             headers: { "Authorization": `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
             body: JSON.stringify({
               from: "Nestco <noreply@nestco.ai>",
-              to: request.user_email,
+              to: requester.email,
               subject: "A new listing matches your request on Nestco",
               html: `
                 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 24px; background: #ffffff;">
@@ -161,8 +164,8 @@ Pets required: ${request.pets != null ? (request.pets ? "Yes" : "No") : "Not spe
                     <td style="padding-left: 10px; font-size: 17px; font-weight: 600; color: #111; vertical-align: middle;">nestco</td>
                   </tr></table>
                   <h1 style="font-size: 22px; font-weight: 700; color: #0f0f0f; margin: 0 0 8px;">New listing match</h1>
-                  <p style="font-size: 15px; color: #555; margin: 0 0 8px; line-height: 1.5;">A new listing matches your housing request: <strong>${listing.address}</strong></p>
-                  <p style="font-size: 14px; color: #777; margin: 0 0 28px; line-height: 1.5;">${reason}</p>
+                  <p style="font-size: 15px; color: #555; margin: 0 0 8px; line-height: 1.5;">A new listing matches your housing request: <strong>${escapeHtml(listing.address)}</strong></p>
+                  <p style="font-size: 14px; color: #777; margin: 0 0 28px; line-height: 1.5;">${escapeHtml(reason)}</p>
                   <a href="${appUrl}/?listing=${listing.id}" style="display: inline-block; background: #000; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 100px;">View listing →</a>
                   <p style="font-size: 12px; color: #aaa; margin-top: 40px;"><a href="${appUrl}" style="color: #aaa;">nestco.ai</a></p>
                 </div>`,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
+import { escapeHtml } from "@/lib/escapeHtml";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -102,19 +103,20 @@ Description: ${listing.description}
         const { listing, score, reason } = result;
         matches.push({ listingId: listing.id, score, reason });
 
-        await supabase.from("notifications").insert({
+        const { error: notifyError } = await supabase.from("notifications").insert({
           user_id: listing.user_id,
           type: "request_match",
           listing_id: listing.id,
           request_id: request.id,
-          score,
+          score: Math.round(score),
           reason,
           read: false,
         });
+        if (notifyError) return; // already notified about this pair
 
         const { data: { user: lister } } = await supabase.auth.admin.getUserById(listing.user_id);
         if (lister?.email) {
-          fetch("https://api.resend.com/emails", {
+          await fetch("https://api.resend.com/emails", {
             method: "POST",
             headers: { "Authorization": `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -128,8 +130,8 @@ Description: ${listing.description}
                     <td style="padding-left: 10px; font-size: 17px; font-weight: 600; color: #111; vertical-align: middle;">nestco</td>
                   </tr></table>
                   <h1 style="font-size: 22px; font-weight: 700; color: #0f0f0f; margin: 0 0 8px;">Someone is looking for a place like yours</h1>
-                  <p style="font-size: 15px; color: #555; margin: 0 0 8px; line-height: 1.5;">A new housing request matches your listing at <strong>${listing.address}</strong>.</p>
-                  <p style="font-size: 14px; color: #777; margin: 0 0 28px; line-height: 1.5;">${reason}</p>
+                  <p style="font-size: 15px; color: #555; margin: 0 0 8px; line-height: 1.5;">A new housing request matches your listing at <strong>${escapeHtml(listing.address)}</strong>.</p>
+                  <p style="font-size: 14px; color: #777; margin: 0 0 28px; line-height: 1.5;">${escapeHtml(reason)}</p>
                   <a href="${appUrl}/requests" style="display: inline-block; background: #000; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 100px;">View request →</a>
                   <p style="font-size: 12px; color: #aaa; margin-top: 40px;"><a href="${appUrl}" style="color: #aaa;">nestco.ai</a></p>
                 </div>`,

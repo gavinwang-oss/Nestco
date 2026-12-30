@@ -37,13 +37,19 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Database
+
+Run `supabase/migrations/20261230000000_rebuild.sql` in the Supabase SQL Editor. It works on an empty project or on the original hand-made database, and applies fully or not at all. Deploy the app code right after, since each needs the other.
+
+Keep "Confirm email" turned on in Supabase Auth. New accounts must use a `.edu` address, from any school.
+
 ## Seeding Demo Data
 
 ```bash
 node scripts/seed.js
 ```
 
-Seeds 25 listings and 10 housing requests owned by `developer@nestco.edu`. Requires `.env.local` with a valid service role key.
+Seeds 25 listings and 10 housing requests owned by `developer@nestco.edu` (or `SEED_OWNER_EMAIL`), which must already have an account. Requires `.env.local` with a valid service role key.
 
 ## Architecture Notes
 

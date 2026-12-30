@@ -155,6 +155,7 @@ function EditModal({ listing, onClose, onSave }: {
   onClose: () => void;
   onSave: (updated: Listing) => void;
 }) {
+  const { user } = useAuth();
   const [title, setTitle] = useState(listing.title ?? "");
   const [type, setType] = useState(listing.type);
   const [address, setAddress] = useState(listing.address);
@@ -173,12 +174,12 @@ function EditModal({ listing, onClose, onSave }: {
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const handlePhotoUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (!user || !files || files.length === 0) return;
     setUploadingPhoto(true);
     const newUrls: string[] = [];
     const { toJpegBlob } = await import("@/lib/imageUtils");
     for (const file of Array.from(files).slice(0, 6 - photos.length)) {
-      const path = `${listing.id}/${crypto.randomUUID()}.jpg`;
+      const path = `${user.id}/${crypto.randomUUID()}.jpg`;
       const jpeg = await toJpegBlob(file);
       const { error } = await supabase.storage.from("listing-photos").upload(path, jpeg, { contentType: "image/jpeg", upsert: false });
       if (!error) {

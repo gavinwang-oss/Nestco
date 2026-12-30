@@ -61,10 +61,10 @@ const CHAT_SUGGESTIONS = [
 
 type Message = { role: "user" | "ai"; content: string; listings?: Listing[]; suggestedListing?: Listing };
 
-type Profile = { name: string; age: string; major: string; year_in_school: string; race: string; gender: string; bio: string; avatar_url: string; include_demographics: boolean };
+type Profile = { name: string; age: string; major: string; year_in_school: string; gender: string; bio: string; avatar_url: string };
 
 function ProfileModal({ onSave, onClose }: { onSave: (p: Profile) => void; onClose: () => void }) {
-  const [form, setForm] = useState<Profile>({ name: "", age: "", major: "", year_in_school: "", race: "", gender: "", bio: "", avatar_url: "", include_demographics: true });
+  const [form, setForm] = useState<Profile>({ name: "", age: "", major: "", year_in_school: "", gender: "", bio: "", avatar_url: "" });
   const set = (k: keyof Profile) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((p) => ({ ...p, [k]: e.target.value }));
   const { name, age, major, year_in_school, gender } = form;
@@ -134,30 +134,33 @@ function MessageModal({
   listing,
   onClose,
   userId,
-  userEmail,
   defaultMessage,
 }: {
   listing: Listing;
   onClose: () => void;
   userId: string | null;
-  userEmail: string | null;
   defaultMessage?: string;
 }) {
   const [message, setMessage] = useState(defaultMessage ?? "");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
 
   const handleSend = async () => {
     if (!message.trim() || !userId) return;
     setSending(true);
-    await supabase.from("messages").insert({
+    setError("");
+    const { error: sendError } = await supabase.from("messages").insert({
       sender_id: userId,
       recipient_id: listing.user_id,
       listing_id: listing.id,
       content: message.trim(),
-      sender_email: userEmail,
     });
     setSending(false);
+    if (sendError) {
+      setError("Your message couldn't be sent. Please try again.");
+      return;
+    }
     setSent(true);
 
     // Fire-and-forget email notification to lister
@@ -172,8 +175,6 @@ function MessageModal({
         body: JSON.stringify({
           recipient_id: listing.user_id,
           listing_id: listing.id,
-          listing_title: listing.title,
-          listing_address: listing.address,
         }),
       }).catch(() => {});
     });
@@ -221,6 +222,7 @@ function MessageModal({
               rows={5}
               className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-black/10 resize-none mb-3"
             />
+            {error && <p className="text-red-500 text-xs mb-3">{error}</p>}
             <button
               onClick={handleSend}
               disabled={!message.trim() || sending}
@@ -884,7 +886,6 @@ function BrowseContent() {
           listing={selectedListing}
           onClose={() => { setShowMessageModal(false); setMessageDraft(undefined); }}
           userId={user?.id ?? null}
-          userEmail={user?.email ?? null}
           defaultMessage={messageDraft}
         />
       )}

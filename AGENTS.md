@@ -40,35 +40,29 @@ Nestco is a UC Berkeley student sublet marketplace. Students can browse listings
 - `app/api/chat/route.ts` — AI chat. Requires a Supabase Bearer token and rate limits to 30 messages/day per user. Takes `messages` plus optional selected listing context. The server fetches listings, saved IDs, and profile context directly from Supabase instead of trusting client-provided copies. Returns `{ content, rankedIds, scores, suggestedListingId }` — a pure search/rank wrapper (no UI actions, no message drafting). AI prompt instructs plain text only — no markdown formatting. The currently viewed listing is explicitly injected into the system prompt as "IMPORTANT: The user is currently viewing..." so the AI can answer follow-up questions about it without asking which listing the user means.
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
 - `app/api/dev-login/route.ts` — Dev-only (returns 404 in production). POST with `{ email }` from hardcoded allowlist (`developer@nestco.edu`, `gavin_wang@berkeley.edu`). Returns a magic link URL without sending an email.
-- `app/api/notify/message/route.ts` — Sends a "new message" email notification via Resend. Requires Bearer token. Looks up recipient email via service role, skips if sender === recipient. Fire-and-forget from the browse page when a message is sent.
-- `app/api/notify/match/route.ts` — Sends "you matched!" email to both lister and renter via Resend when `matched_at` is set. Requires Bearer token. Sends role-specific copy to each party in parallel.
+- `app/api/notify/message/route.ts` — "New message" email via Resend. Takes `recipient_id` and `listing_id`; only emails about messages the caller really sent, once per message (`messages.notified_at`).
+- `app/api/notify/match/route.ts` — "You matched!" email to both sides. Takes `match_id`; caller must be part of the match, sent once per match (`matches.notified_at`).
+- User-written text in emails must go through `escapeHtml()` from `lib/escapeHtml.ts`.
 
-## Database tables (Supabase)
+## Database (Supabase)
+**Source of truth: `supabase/migrations/`.** Never change tables or policies in the dashboard; add a migration. Logged-out visitors can read nothing. Grants limit which columns each role can touch, row policies limit which rows. API routes using the service role bypass both, so they must check ownership themselves.
 
-### `listings`
-All listing data. Key fields: `id`, `user_id`, `address`, `type`, `price`, `utilities_included`, `available_from`, `available_to`, `furnished`, `parking`, `pets`, `smokers`, `gender_preference`, `num_roommates`, `roommate_genders`, `roommate_age_min`, `roommate_age_max`, `dwinelle_distance`, `description`, `photos` (string[]), `created_at`.
+| Table | Who can read | Who can write |
+|---|---|---|
+| `profiles` | Yourself, and people you are currently matched with | Yourself. Row is created at signup |
+| `listings` | Any signed-in user | Owner |
+| `saved_listings` | Owner | Owner |
+| `requests` | Any signed-in user while open; owner always | Owner. Has no email column |
+| `messages` | Sender and recipient | Sender, insert only, if `private.can_message()` allows it |
+| `match_interests` | The person who expressed it | `set_match_interest()` only |
+| `matches` | Lister and renter | `set_match_interest()` only. A row exists only once interest was mutual |
+| `notifications` | Owner | Server creates; owner can only set `read` |
+| `chat_usage`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
 
-### `messages`
-DMs between users. Fields: `id`, `sender_id`, `recipient_id`, `listing_id`, `content`, `created_at`.
-RLS: readable if `sender_id = auth.uid()` OR `recipient_id = auth.uid()` OR `listing_id IN (SELECT id FROM listings WHERE user_id = auth.uid())`.
-
-### `matches`
-Mutual match records. Fields: `id`, `listing_id`, `lister_id`, `renter_id`, `lister_interested` (bool), `renter_interested` (bool), `matched_at` (timestamptz, set when both are interested). UNIQUE constraint on `(listing_id, renter_id, lister_id)`. RLS: readable/writable if you are lister or renter.
-
-### `notifications`
-In-app alerts for housing request matches. Fields: `user_id`, `listing_id`, `request_id`, `score` (0–100), `reason` (string), `read` (bool).
-
-### `requests`
-Housing requests posted by renters. Fields: `user_id`, `description`, `max_price`, `room_types` (array), `gender_preference`, `furnished`, `utilities_included`, `available_from`, `max_walk_minutes`, `pets`, `is_active`, `expires_at`.
-
-### `profiles`
-User profiles. Fields: `user_id`, `name`, `age`, `major`, `year_in_school`, `race`, `gender`, `bio`, `avatar_url`, `include_demographics`. The current UI no longer collects race or exposes the include-demographics toggle. RLS: readable by all authenticated users (needed for name reveal after match).
-
-### `saved_listings`
-`user_id` + `listing_id`.
-
-### `Waitlist`, `pending_listings` (legacy — no longer written)
-These backed the pre-launch waitlist + magic-link lister flow, which was removed at launch. The tables still exist in Supabase (and `/admin` stats still read counts from them) but nothing writes to them anymore. Safe to drop in a future migration if desired.
+- **Never add emails to a table users can read.** Look them up in the API route with `auth.admin.getUserById`.
+- **Who can message:** a renter can message a listing's owner. An owner can message someone with an open request, or continue an existing conversation about that listing.
+- **Signup** is limited to `.edu` addresses (any school) by a trigger on `auth.users`. Existing accounts are unaffected.
+- **`legacy` schema:** untouched copies of the tables from before the December 2026 rebuild. Contains personal data; drop it once the new tables are confirmed good.
 
 ## Important patterns & conventions
 
@@ -85,12 +79,11 @@ Authenticated users post listings via the in-app `/create` multi-step form (phot
 - Names are hidden until `matched_at` is set on the `matches` record.
 - In inbox, the other party shows as "A student" until matched. After match, their real name (from `profiles`) is shown.
 - AI prompts and UI copy must not use race, ethnicity, cultural background, religion, national origin, or similar protected traits as housing matching signals.
-- `user_email` on request cards is only shown to the card owner (`isOwner === true`) — not to all users.
+- Request cards show your own email from your session; other people's emails never reach the browser.
 
 ### Match mechanic (inbox)
 - Both listers and renters see a "Match" button per conversation.
-- Clicking uses an upsert on `(listing_id, renter_id, lister_id)` with only their field (`lister_interested` or `renter_interested`) to avoid race conditions.
-- After upsert, re-fetch the fresh DB record. If both fields are true and `matched_at` is null, set `matched_at`. If either is false and `matched_at` is set, clear it.
+- Clicking calls the `set_match_interest(listing, renter, interested)` database function. It records only the caller's side, decides whether interest is mutual, sets or clears `matched_at`, and returns the match row if there is one.
 - When `matched_at` is set, a `MatchModal` appears (clean white card, green checkmark, name reveal).
 - Other party's interest is hidden until match is mutual — you can't see if they're interested until you're both interested.
 
@@ -133,7 +126,8 @@ Conversations are grouped by `${listing_id}__${other_user_id}` from the current 
 
 ### Supabase storage
 - Avatars bucket: `avatars/` — use public URLs (cache-busted with `?t=` timestamp)
-- Photos bucket: `listing-photos/` — public URLs, uploaded from the `/create` form.
+- Photos bucket: `listing-photos/` — public URLs, uploaded from `/create` and the `/my-listings` edit modal.
+- Uploads must go in a folder named after the user's id, or storage rejects them.
 
 ### match-requests security
 The `/api/match-requests` endpoint verifies the Bearer token, fetches the listing, and checks `listing.user_id === user.id` before proceeding. Returns 401/403 otherwise.
@@ -150,5 +144,5 @@ The `/api/match-requests` endpoint verifies the Bearer token, fetches the listin
 
 ## Things NOT yet built
 - Referral/ambassador tracking links
-- Full Supabase migrations for all tables, storage buckets, RLS policies, and indexes
-- Dropping the now-orphaned `Waitlist` / `pending_listings` tables
+- Rate limiting on AI match scoring (`/api/match-requests`, `/api/match-listings`)
+- Dropping the unused `Waitlist` / `pending_listings` tables (`/admin` still counts them)
