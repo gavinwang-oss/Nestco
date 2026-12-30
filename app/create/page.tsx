@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
+import { needsName, saveName } from "@/lib/people";
 
 const STEPS = ["Basics", "The place", "Roommates", "Details"];
 
@@ -88,6 +89,16 @@ export default function Create() {
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [askName, setAskName] = useState(false);
+  const [name, setName] = useState("");
+  const [post, setPost] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importNote, setImportNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (userId) needsName(userId).then(setAskName);
+  }, [userId]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -100,6 +111,64 @@ export default function Create() {
     setErrors([]);
   };
 
+  const importPost = async () => {
+    if (!post.trim() || importing) return;
+    setImporting(true);
+    setImportNote(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch("/api/import-listing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token ?? ""}` },
+        body: JSON.stringify({ text: post }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setImportNote({ ok: false, text: data.error ?? "Couldn't read that post. Please fill in the form yourself." });
+        return;
+      }
+      const f = data.fields;
+      const str = (v: string | number | null) => (v == null ? "" : String(v));
+      // Replaces everything except photos, so pasting a second post leaves nothing behind from the first
+      setForm((prev) => ({
+        photos: prev.photos,
+        title: str(f.title),
+        type: str(f.type),
+        address: str(f.address),
+        price: str(f.price),
+        utilities_included: f.utilities_included,
+        available_from: str(f.available_from),
+        available_to: str(f.available_to),
+        furnished: f.furnished,
+        parking: f.parking,
+        pets: f.pets,
+        smokers: f.smokers,
+        dwinelle_distance: str(f.walk_minutes),
+        gender_preference: f.gender_preference,
+        num_roommates: str(f.num_roommates),
+        roommate_genders: str(f.roommate_genders),
+        roommate_age_min: str(f.roommate_age_min),
+        roommate_age_max: str(f.roommate_age_max),
+        description: post.trim(),
+      }));
+      setErrors([]);
+      const missing = [
+        !f.type && "room type", !f.address && "address", !f.price && "monthly rent",
+        !f.available_from && "start date", !f.available_to && "end date",
+      ].filter(Boolean);
+      setImportNote({
+        ok: true,
+        text: missing.length
+          ? `Filled in what your post said. Still needed: ${missing.join(", ")}.`
+          : "Filled in from your post. Check each step before you publish.",
+      });
+    } catch {
+      setImportNote({ ok: false, text: "Something went wrong. Try again, or fill in the form yourself." });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const validate = (): string[] => {
     const errs: string[] = [];
     if (step === 0) {
@@ -108,6 +177,9 @@ export default function Create() {
       if (!form.price || isNaN(Number(form.price)) || Number(form.price) <= 0)
         errs.push("Please enter a valid price.");
       if (!form.available_from) errs.push("Please set an available from date.");
+      if (!form.available_to) errs.push("Please set an end date. Renters search by dates.");
+      else if (form.available_from && form.available_to <= form.available_from) errs.push("The end date needs to be after the start date.");
+      if (askName && !name.trim()) errs.push("Please add your first name.");
     }
     if (step === 3) {
       if (!form.description.trim()) errs.push("Please write a description.");
@@ -148,6 +220,15 @@ export default function Create() {
 
     setSubmitting(true);
 
+    if (askName) {
+      if (!(await saveName(user.id, name))) {
+        setErrors(["Your name couldn't be saved. Please try again."]);
+        setSubmitting(false);
+        return;
+      }
+      setAskName(false);
+    }
+
     // Upload photos
     const { toJpegBlob } = await import("@/lib/imageUtils");
     const photoUrls: string[] = [];
@@ -180,7 +261,7 @@ export default function Create() {
           price: Number(form.price),
           utilities_included: form.utilities_included,
           available_from: form.available_from,
-          available_to: form.available_to || null,
+          available_to: form.available_to,
           furnished: form.furnished,
           parking: form.parking,
           pets: form.pets,
@@ -276,11 +357,52 @@ export default function Create() {
             </div>
           </div>
 
+          {step === 0 && (
+            <div className="bg-white rounded-2xl sm:rounded-3xl border border-black/[0.06] shadow-sm p-5 sm:p-8 mb-4">
+              <label htmlFor="paste-post" className="text-base font-semibold text-gray-950 block">Already posted somewhere else?</label>
+              <p className="text-sm text-gray-500 mt-0.5 mb-3">Paste your Facebook, Reddit or Discord post and we&apos;ll fill in the form.</p>
+              <textarea
+                id="paste-post"
+                value={post}
+                onChange={(e) => { setPost(e.target.value); setImportNote(null); }}
+                rows={4}
+                maxLength={5000}
+                placeholder="Subletting my room near Dwight & College, $1150/mo, furnished, May 20 to Aug 15..."
+                className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-black/10 resize-none"
+              />
+              <button
+                type="button"
+                onClick={importPost}
+                disabled={!post.trim() || importing}
+                className="mt-2 px-5 py-2.5 min-h-[44px] bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-all cursor-pointer disabled:opacity-40"
+              >
+                {importing ? "Reading your post..." : "Fill in my listing"}
+              </button>
+              <p role="status" className={`text-sm ${importNote ? "mt-3" : ""} ${importNote?.ok ? "text-green-700" : "text-red-500"}`}>{importNote?.text}</p>
+            </div>
+          )}
+
           {/* Form card */}
           <div className="bg-white rounded-2xl sm:rounded-3xl border border-black/[0.06] shadow-sm p-5 sm:p-8">
             {/* ── Step 1: Basics ── */}
             {step === 0 && (
               <div className="flex flex-col gap-6">
+                {askName && (
+                  <div>
+                    <label htmlFor="first-name" className="text-xs font-medium text-gray-500 block mb-1.5">
+                      Your first name <span className="text-red-400">*</span>
+                    </label>
+                    <input
+                      id="first-name"
+                      value={name}
+                      onChange={(e) => { setName(e.target.value); setErrors([]); }}
+                      autoComplete="given-name"
+                      maxLength={40}
+                      className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-black/10"
+                    />
+                    <p className="text-xs text-gray-400 mt-1.5">Shown on your listing.</p>
+                  </div>
+                )}
                 <div>
                   <label className="text-xs font-medium text-gray-500 block mb-2">
                     Type <span className="text-red-400">*</span>
@@ -371,10 +493,11 @@ export default function Create() {
                   </div>
                   <div className="flex-1">
                     <label className="text-xs font-medium text-gray-500 block mb-1.5">
-                      Available to
+                      Available to <span className="text-red-400">*</span>
                     </label>
                     <input
                       type="date"
+                      min={form.available_from || undefined}
                       value={form.available_to}
                       onChange={(e) => set("available_to", e.target.value)}
                       className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-black/10"

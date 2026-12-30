@@ -1,13 +1,19 @@
 "use client";
 
-import { useState, useRef, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
 import Navbar from "@/components/Navbar";
 import OnboardingTooltip from "@/components/OnboardingTooltip";
+import ListingFilterBar from "@/components/ListingFilterBar";
+import LoginForm from "@/components/LoginForm";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
+import { fetchPeople, needsName, saveName, type Person } from "@/lib/people";
+import { loginPath } from "@/lib/nextPath";
+import {
+  berkeleyToday, filtersToParams, formatDay, hasFilters, matchesFilters, parseFilters, type ListingFilters,
+} from "@/lib/listingFilters";
 
 type Listing = {
   id: number;
@@ -43,28 +49,10 @@ const GRADIENTS = [
   "from-sky-100 to-cyan-200",
 ];
 
-const EXAMPLE_PROMPTS = [
-  "Private room near campus under $1,200",
-  "Female roommates only, furnished",
-  "Studio available June 1st",
-  "Room near BART under $1,000",
-];
-
-// Shown in the chat sidebar to guide users on what the AI can do
-const CHAT_SUGGESTIONS = [
-  "Private rooms under $1,200",
-  "Furnished places available in June",
-  "Somewhere close to campus",
-  "Cheapest studios right now",
-  "Female roommates only",
-];
-
-type Message = { role: "user" | "ai"; content: string; listings?: Listing[]; suggestedListing?: Listing };
-
 type Profile = { name: string; age: string; major: string; year_in_school: string; gender: string; bio: string; avatar_url: string };
 
-function ProfileModal({ onSave, onClose }: { onSave: (p: Profile) => void; onClose: () => void }) {
-  const [form, setForm] = useState<Profile>({ name: "", age: "", major: "", year_in_school: "", gender: "", bio: "", avatar_url: "" });
+function ProfileModal({ initialName, onSave, onClose }: { initialName: string; onSave: (p: Profile) => void; onClose: () => void }) {
+  const [form, setForm] = useState<Profile>({ name: initialName, age: "", major: "", year_in_school: "", gender: "", bio: "", avatar_url: "" });
   const set = (k: keyof Profile) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((p) => ({ ...p, [k]: e.target.value }));
   const { name, age, major, year_in_school, gender } = form;
@@ -75,11 +63,11 @@ function ProfileModal({ onSave, onClose }: { onSave: (p: Profile) => void; onClo
       <div className="relative bg-white sm:rounded-3xl rounded-t-3xl border border-black/[0.06] shadow-xl p-6 sm:p-7 w-full sm:max-w-sm max-h-[90vh] overflow-y-auto">
         <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 cursor-pointer text-lg">✕</button>
         <h2 className="text-base font-semibold text-gray-900 mb-1">Complete your profile</h2>
-        <p className="text-xs text-gray-400 mb-5">Used to personalize your intro message to listers.</p>
+        <p className="text-xs text-gray-400 mb-5">Helps people know who they&apos;re talking to.</p>
         <div className="space-y-3">
           <div>
             <input placeholder="Full name" value={form.name} onChange={set("name")} className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm outline-none focus:ring-2 focus:ring-black/10" />
-            <p className="text-[10px] text-gray-400 mt-1 ml-1">🔒 Only shared with listers after you match</p>
+            <p className="text-[10px] text-gray-400 mt-1 ml-1">People only see your first name</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <input placeholder="Age" type="number" value={form.age} onChange={set("age")} className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-sm outline-none focus:ring-2 focus:ring-black/10" />
@@ -122,6 +110,11 @@ function formatType(type: string): string {
   return map[type] ?? type;
 }
 
+function formatRange(listing: Listing): string {
+  const start = listing.available_from <= berkeleyToday() ? "Now" : formatDay(listing.available_from);
+  return listing.available_to ? `${start} – ${formatDay(listing.available_to)}` : `${start}, no end date given`;
+}
+
 function Pill({ label }: { label: string }) {
   return (
     <span className="px-3 py-1 bg-gray-100 rounded-full text-xs text-gray-600 font-medium">
@@ -132,24 +125,39 @@ function Pill({ label }: { label: string }) {
 
 function MessageModal({
   listing,
+  listerName,
   onClose,
   userId,
-  defaultMessage,
 }: {
   listing: Listing;
+  listerName: string | null;
   onClose: () => void;
   userId: string | null;
-  defaultMessage?: string;
 }) {
-  const [message, setMessage] = useState(defaultMessage ?? "");
+  const [message, setMessage] = useState("");
+  const [askName, setAskName] = useState(false);
+  const [name, setName] = useState("");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (userId) needsName(userId).then(setAskName);
+  }, [userId]);
+
   const handleSend = async () => {
     if (!message.trim() || !userId) return;
+    if (askName && !name.trim()) { setError("Add your first name."); return; }
     setSending(true);
     setError("");
+    if (askName) {
+      if (!(await saveName(userId, name))) {
+        setSending(false);
+        setError("Your name couldn't be saved. Please try again.");
+        return;
+      }
+      setAskName(false);
+    }
     const { error: sendError } = await supabase.from("messages").insert({
       sender_id: userId,
       recipient_id: listing.user_id,
@@ -209,12 +217,23 @@ function MessageModal({
               </svg>
             </div>
             <h3 className="text-base font-bold text-gray-950 mb-1">Message sent!</h3>
-            <p className="text-sm text-gray-400">The lister will be notified.</p>
+            <p className="text-sm text-gray-400">{listerName ?? "The lister"} will be notified.</p>
           </div>
         ) : (
           <>
-            <h3 className="text-base font-bold text-gray-950 mb-0.5">Message the lister</h3>
+            <h3 className="text-base font-bold text-gray-950 mb-0.5">Message {listerName ?? "the lister"}</h3>
             <p className="text-xs text-gray-400 mb-4">{listing.address}</p>
+            {askName && (
+              <input
+                value={name}
+                onChange={(e) => { setName(e.target.value); setError(""); }}
+                aria-label="Your first name"
+                placeholder="Your first name"
+                autoComplete="given-name"
+                maxLength={40}
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-black/10 mb-3"
+              />
+            )}
             <textarea
               value={message}
               onChange={(e) => setMessage(e.target.value)}
@@ -239,9 +258,10 @@ function MessageModal({
 
 function ListingDetail({
   listing,
+  lister,
+  isOwn,
   displayedListings,
   savedIds,
-  matchScores,
   photoIndex,
   setPhotoIndex,
   onBack,
@@ -250,9 +270,10 @@ function ListingDetail({
   onMessage,
 }: {
   listing: Listing;
+  lister?: Person;
+  isOwn: boolean;
   displayedListings: Listing[];
   savedIds: Set<number>;
-  matchScores: Record<number, number>;
   photoIndex: number;
   setPhotoIndex: (i: number) => void;
   onBack: () => void;
@@ -269,10 +290,9 @@ function ListingDetail({
   }, [lightboxOpen]);
 
   const isSaved = savedIds.has(listing.id);
-  const score = matchScores[listing.id];
 
   return (
-    <div className="absolute inset-0 overflow-y-auto p-6">
+    <div className="max-w-3xl mx-auto">
       {/* Back */}
       <button
         onClick={onBack}
@@ -281,7 +301,7 @@ function ListingDetail({
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
           <path d="M9 11L5 7L9 3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-        All listings
+        All sublets
       </button>
 
       {/* Card */}
@@ -343,13 +363,6 @@ function ListingDetail({
           <div className="absolute top-3 left-3 px-2.5 py-1 bg-black/70 backdrop-blur-sm rounded-full text-white text-xs font-medium">
             {formatType(listing.type)}
           </div>
-          {score !== undefined && (
-            <div className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-xs font-semibold backdrop-blur-sm ${
-              score >= 80 ? "bg-green-500/90 text-white" : score >= 50 ? "bg-amber-400/90 text-white" : "bg-gray-500/80 text-white"
-            }`}>
-              {score}% match
-            </div>
-          )}
           {listing.photos?.length > 1 && (
             <>
               <button
@@ -387,8 +400,8 @@ function ListingDetail({
               <h1 className="text-lg font-bold text-gray-950 mb-0.5">{listing.title ?? listing.address}</h1>
               {listing.title && <p className="text-xs text-gray-500 mb-0.5">{listing.address}</p>}
               <p className="text-xs text-gray-400">
-                Available {new Date(listing.available_from).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
-                {listing.available_to && ` – ${new Date(listing.available_to).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`}
+                Available {formatDay(listing.available_from, { month: "long", day: "numeric", year: "numeric" })}
+                {listing.available_to ? ` – ${formatDay(listing.available_to, { month: "long", day: "numeric", year: "numeric" })}` : ", no end date given"}
               </p>
             </div>
             <div className="text-right flex-shrink-0 ml-4">
@@ -441,13 +454,25 @@ function ListingDetail({
             </div>
           )}
 
+          {!isOwn && (
+            <p className="text-sm text-gray-700 mb-4">
+              Posted by <span className="font-semibold text-gray-900">{lister?.name ?? "a student"}</span>
+              {lister?.school && <span className="text-gray-500">, verified {lister.school} student</span>}
+            </p>
+          )}
+
+          {isOwn ? (
+            <Link href="/my-listings" className="block pt-4 border-t border-black/[0.06] text-sm font-semibold text-gray-900 hover:underline">
+              This is your listing. Manage it →
+            </Link>
+          ) : (
           <div className="pt-4 border-t border-black/[0.06] flex gap-3">
             <button
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onMessage(); }}
               className="flex-1 py-2.5 bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-colors cursor-pointer"
             >
-              Message the lister
+              Message {lister?.name ?? "the lister"}
             </button>
             <button
               onPointerDown={(e) => e.stopPropagation()}
@@ -464,11 +489,12 @@ function ListingDetail({
               </svg>
             </button>
           </div>
+          )}
         </div>
       </div>
 
       {/* Prev / Next arrows */}
-      {displayedListings.length > 1 && (() => {
+      {displayedListings.length > 1 && displayedListings.some((l) => l.id === listing.id) && (() => {
         const idx = displayedListings.findIndex(l => l.id === listing.id);
         return (
           <div className="flex justify-between mt-4">
@@ -496,49 +522,59 @@ function ListingDetail({
   );
 }
 
-const BROWSE_STATE_KEY = "nestco_browse_state";
+/** What logged-out visitors get instead of listings: a count for their filters, and login. */
+function LoginGate({ filters, nextPath, forListing }: { filters: ListingFilters; nextPath: string; forListing: boolean }) {
+  const [count, setCount] = useState<number | null>(null);
+  const query = filtersToParams(filters).toString();
 
-type BrowseSnapshot = {
-  messages?: Message[];
-  matchScores?: Record<number, number>;
-  suggestions?: string[];
-  displayedIds?: number[];
-};
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/listings/count?${query}`, { signal: controller.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => setCount(typeof d?.count === "number" ? d.count : null))
+        .catch(() => {});
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query]);
 
-// Read the previous browse session (this tab) synchronously so it can seed initial state.
-function readBrowseSnapshot(): BrowseSnapshot | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = sessionStorage.getItem(BROWSE_STATE_KEY);
-    return raw ? (JSON.parse(raw) as BrowseSnapshot) : null;
-  } catch {
-    return null;
-  }
-}
+  const sublets = `${count} sublet${count === 1 ? "" : "s"}`;
+  const heading = forListing
+    ? "Log in to see this sublet"
+    : count === null
+    ? "Log in to see sublets"
+    : count === 0
+    ? "Nothing matches yet"
+    : hasFilters(filters)
+    ? `${sublets} match${count === 1 ? "es" : ""} your search`
+    : `${sublets} available`;
 
-function SignupPromptModal({ listingCount, onClose }: { listingCount: number; onClose: () => void }) {
-  const countLabel = listingCount >= 10 ? `${Math.floor(listingCount / 10) * 10}+` : listingCount > 0 ? `${listingCount}` : "all";
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-white sm:rounded-3xl rounded-t-3xl border border-black/[0.06] shadow-xl p-7 w-full sm:max-w-sm text-center">
-        <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 cursor-pointer text-lg">✕</button>
-        <div className="w-10 h-10 bg-black rounded-xl flex items-center justify-center mx-auto mb-4">
-          <span className="text-white text-base font-bold">N</span>
+    <div className="relative">
+      {/* Empty shapes only. Never put real listing data here: it would reach the browser. */}
+      <div aria-hidden className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 opacity-60 max-h-[520px] overflow-hidden">
+        {GRADIENTS.map((gradient) => (
+          <div key={gradient} className="bg-white rounded-2xl border border-black/[0.06] overflow-hidden">
+            <div className={`h-32 bg-gradient-to-br ${gradient}`} />
+            <div className="p-3.5 space-y-2">
+              <div className="h-3 w-1/3 rounded bg-gray-200" />
+              <div className="h-3 w-3/4 rounded bg-gray-100" />
+              <div className="h-3 w-1/2 rounded bg-gray-100" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="absolute inset-x-0 top-6 sm:top-12 flex justify-center px-2">
+        <div className="bg-white rounded-3xl border border-black/[0.06] shadow-xl p-6 sm:p-7 w-full max-w-sm text-center">
+          <h2 aria-live="polite" className="text-lg font-bold text-gray-950 mb-1">{heading}</h2>
+          <p className="text-sm text-gray-500 mb-5">
+            {count === 0 && !forListing
+              ? "Try wider dates or a higher price, or join now and check back."
+              : "Nestco is only open to students. Use your .edu email, no password needed."}
+          </p>
+          <LoginForm next={nextPath} buttonLabel={count && !forListing ? "Email me a link to see them" : "Email me a login link"} />
+          <p className="text-xs text-gray-400 mt-3">New here? This creates your free account.</p>
         </div>
-        <h2 className="text-lg font-bold text-gray-950 mb-1">Sign up to see {countLabel} listings</h2>
-        <p className="text-sm text-gray-500 mb-6">
-          Create a free account with your .edu email to search {countLabel} verified Berkeley sublets, message listers, and save your favorites.
-        </p>
-        <Link
-          href="/login"
-          className="block w-full py-3 bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-all cursor-pointer"
-        >
-          Sign up with your .edu
-        </Link>
-        <Link href="/login" className="block mt-3 text-xs text-gray-400 hover:text-gray-700 transition-colors">
-          Already have an account? Log in
-        </Link>
       </div>
     </div>
   );
@@ -548,335 +584,114 @@ function BrowseContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading: authLoading } = useAuth();
-  const [showSignupPrompt, setShowSignupPrompt] = useState(false);
-  const [listingCount, setListingCount] = useState(0);
-  // Seed state from the saved session so returning to this tab restores chat + ranked listings.
-  const [initialSnapshot] = useState(readBrowseSnapshot);
-  const restoredOrderRef = useRef<number[] | null>(initialSnapshot?.displayedIds ?? null);
-  const [query, setQuery] = useState("");
-  const [hasSearched, setHasSearched] = useState<boolean>(() => !!initialSnapshot?.messages?.length);
-  const [messages, setMessages] = useState<Message[]>(() => initialSnapshot?.messages ?? []);
-  const [chatInput, setChatInput] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [matchScores, setMatchScores] = useState<Record<number, number>>(() => initialSnapshot?.matchScores ?? {});
-  const [displayedListings, setDisplayedListings] = useState<Listing[]>([]);
-  const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
+  const userId = user?.id;
+  const [filters, setFilters] = useState<ListingFilters>(() => parseFilters(searchParams));
+  const [listings, setListings] = useState<Listing[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [showMessageModal, setShowMessageModal] = useState(false);
-  const [messageDraft, setMessageDraft] = useState<string | undefined>(undefined);
+  const [people, setPeople] = useState<Record<string, Person>>({});
   const [userProfile, setUserProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [profileBannerDismissed, setProfileBannerDismissed] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
-  const [suggestions, setSuggestions] = useState<string[]>(() => (initialSnapshot?.suggestions?.length ? initialSnapshot.suggestions : CHAT_SUGGESTIONS));
-  const [mobileChatOpen, setMobileChatOpen] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const chatInputRef = useRef<HTMLInputElement>(null);
-  const sessionTokenRef = useRef<string | null>(null);
 
-  // Keep session token up to date for rate-limited API calls
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      sessionTokenRef.current = session?.access_token ?? null;
-    });
-  }, [user]);
+  const listingId = searchParams.get("listing");
+  const selectedListing = listings?.find((l) => String(l.id) === listingId) ?? null;
+  const visibleListings = (listings ?? []).filter((l) => matchesFilters(l, filters));
 
-  // Only logged-in users load listing data. Logged-out visitors see the landing but must
-  // sign up before viewing any listings.
+  const browsePath = (listing?: string | number | null) => {
+    const params = filtersToParams(filters);
+    if (listing) params.set("listing", String(listing));
+    const query = params.toString();
+    return query ? `/?${query}` : "/";
+  };
+
+  // Keep filters in the URL so they survive logging in, refreshing and sharing a link
+  const changeFilters = (next: ListingFilters) => {
+    setFilters(next);
+    const query = filtersToParams(next).toString();
+    window.history.replaceState(null, "", query ? `/?${query}` : "/");
+  };
+
+  // Only logged-in users load listing data
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     supabase
       .from("listings")
       .select("*")
-      .or(`available_to.is.null,available_to.gte.${new Date().toISOString().slice(0, 10)}`)
+      .or(`available_to.is.null,available_to.gte.${berkeleyToday()}`)
       .order("created_at", { ascending: false })
-      .then(({ data }) => {
-        if (data) {
-          const all = data as Listing[];
-          setListings(all);
-          // Reapply the previously ranked order if we're restoring a session
-          const order = restoredOrderRef.current;
-          if (order && order.length > 0) {
-            const byId = new Map(all.map((l) => [l.id, l]));
-            const orderSet = new Set(order);
-            const ordered = order.map((id) => byId.get(id)).filter(Boolean) as Listing[];
-            const rest = all.filter((l) => !orderSet.has(l.id));
-            setDisplayedListings([...ordered, ...rest]);
-          } else {
-            setDisplayedListings(all);
-          }
-        }
+      .then(({ data, error }) => {
+        if (error) setLoadError(true);
+        else setListings(data as Listing[]);
       });
-  }, [user]);
-
-  // Public listing count for the logged-out sign-up prompt (exposes only a number)
-  useEffect(() => {
-    fetch("/api/listings/count")
-      .then((r) => r.json())
-      .then((d) => { if (typeof d.count === "number") setListingCount(d.count); })
-      .catch(() => {});
-  }, []);
-
-  // Logged-out visitors only ever see the landing search view — never the results/grid,
-  // even if a stale session snapshot exists in this tab.
-  useEffect(() => {
-    if (!authLoading && !user) {
-      setHasSearched(false);
-      setSelectedListing(null);
-    }
-  }, [authLoading, user]);
-
-  // Persist chat + search context so it survives navigating to another tab and back.
-  // Wait until listings have loaded so we never overwrite the saved ranked order with an
-  // empty list during the initial render (before the fetch + reorder completes).
-  useEffect(() => {
-    if (listings.length === 0) return;
-    try {
-      sessionStorage.setItem(
-        BROWSE_STATE_KEY,
-        JSON.stringify({
-          messages,
-          matchScores,
-          suggestions,
-          displayedIds: displayedListings.map((l) => l.id),
-        })
-      );
-    } catch {}
-  }, [listings, messages, matchScores, suggestions, displayedListings]);
-
-  // Fetch user profile
-  useEffect(() => {
-    if (!user) return;
-    supabase.from("profiles").select("*").eq("user_id", user.id).single()
-      .then(({ data }) => {
+    supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle()
+      .then(({ data, error }) => {
         if (data) setUserProfile(data as Profile);
-        setProfileLoaded(true);
+        if (!error) setProfileLoaded(true);
       });
-  }, [user]);
-
-  // Fetch user's saved listings
-  useEffect(() => {
-    if (!user) return;
-    supabase
-      .from("saved_listings")
-      .select("listing_id")
-      .eq("user_id", user.id)
+    supabase.from("saved_listings").select("listing_id").eq("user_id", userId)
       .then(({ data }) => {
         if (data) setSavedIds(new Set(data.map((r) => r.listing_id)));
       });
-  }, [user]);
+  }, [userId]);
+
+  const listerId = selectedListing?.user_id;
+  useEffect(() => {
+    if (!userId || !listerId) return;
+    fetchPeople([listerId]).then((found) => setPeople((prev) => ({ ...prev, ...found })));
+  }, [userId, listerId]);
 
   const toggleSave = async (listing: Listing) => {
-    if (!user) return;
+    if (!userId) return;
     const isSaved = savedIds.has(listing.id);
-    if (isSaved) {
-      await supabase
-        .from("saved_listings")
-        .delete()
-        .eq("user_id", user.id)
-        .eq("listing_id", listing.id);
-      setSavedIds((prev) => { const s = new Set(prev); s.delete(listing.id); return s; });
-    } else {
-      await supabase
-        .from("saved_listings")
-        .insert({ user_id: user.id, listing_id: listing.id });
-      setSavedIds((prev) => new Set(prev).add(listing.id));
-    }
-    return !isSaved;
+    const { error } = isSaved
+      ? await supabase.from("saved_listings").delete().eq("user_id", userId).eq("listing_id", listing.id)
+      : await supabase.from("saved_listings").insert({ user_id: userId, listing_id: listing.id });
+    if (error) return;
+    setSavedIds((prev) => {
+      const next = new Set(prev);
+      if (isSaved) next.delete(listing.id);
+      else next.add(listing.id);
+      return next;
+    });
   };
 
-  // Sync selected listing from URL param
-  useEffect(() => {
-    const listingId = searchParams.get("listing");
-    if (listingId && listings.length > 0) {
-      const found = listings.find((l) => String(l.id) === listingId) ?? null;
-      setSelectedListing(found);
-      if (found) setHasSearched(true);
-    } else if (!listingId) {
-      setSelectedListing(null);
-    }
-  }, [searchParams, listings]);
-
-  const applyRankedIds = (rankedIds: number[], allListings: Listing[], scores: Record<number, number> = {}) => {
-    if (!rankedIds?.length) return;
-    const idMap = new Map(allListings.map((l) => [l.id, l]));
-    const ranked = rankedIds.map((id) => idMap.get(id)).filter(Boolean) as Listing[];
-    const rest = allListings.filter((l) => !rankedIds.includes(l.id));
-    const all = [...ranked, ...rest];
-    // Sort by score descending if scores are available — don't trust Claude's ordering
-    if (Object.keys(scores).length > 0) {
-      all.sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0));
-    }
-    setDisplayedListings(all);
-  };
-
-  const handleInitialSearch = async (q: string) => {
-    if (!q.trim()) return;
-    // Logged-out visitors can type a search but must sign up to see any results
-    if (!user) { setShowSignupPrompt(true); return; }
-    setHasSearched(true);
-    setIsTyping(true);
-    // On mobile, open the chat panel to show AI response
-    setMobileChatOpen(true);
-    const userMessage = { role: "user" as const, content: q };
-    setMessages([userMessage]);
-
-    fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(sessionTokenRef.current ? { Authorization: `Bearer ${sessionTokenRef.current}` } : {}) },
-      body: JSON.stringify({
-        messages: [userMessage],
-        listings,
-        savedIds: Array.from(savedIds),
-        selectedListing: null,
-      }),
-    })
-      .then((r) => r.json())
-      .then(async (data) => {
-        setIsTyping(false);
-        const numericScores: Record<number, number> = {};
-        if (data.scores) {
-          Object.entries(data.scores).forEach(([k, v]) => { numericScores[Number(k)] = v as number; });
-          setMatchScores(numericScores);
-        }
-        const suggested = data.suggestedListingId ? listings.find((l) => l.id === data.suggestedListingId) ?? null : null;
-
-        if (data.rankedIds) applyRankedIds(data.rankedIds, listings, numericScores);
-        if (Array.isArray(data.suggestions) && data.suggestions.length > 0) setSuggestions(data.suggestions);
-        setMessages([
-          userMessage,
-          { role: "ai", content: data.content || `Found ${listings.length} listing${listings.length !== 1 ? "s" : ""}. Click any to learn more.`, suggestedListing: suggested ?? undefined },
-        ]);
-      })
-      .catch(() => {
-        setIsTyping(false);
-        setMessages([
-          userMessage,
-          { role: "ai", content: `Found ${listings.length} listing${listings.length !== 1 ? "s" : ""}. Click any to learn more.` },
-        ]);
-      });
-  };
-
-  const handleSelectListing = (listing: Listing, silent = false) => {
-    router.push(`/?listing=${listing.id}`, { scroll: false });
+  const openListing = (listing: Listing) => {
     setPhotoIndex(0);
-    if (silent) return;
-    setIsTyping(true);
-    const genderLabel =
-      listing.gender_preference === "female"
-        ? "female-only"
-        : listing.gender_preference === "male"
-        ? "male-only"
-        : "any gender";
-    setTimeout(() => {
-      setIsTyping(false);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "ai",
-          content: `You're viewing **${listing.address}** — $${listing.price.toLocaleString()}/mo, ${listing.type}, ${genderLabel}. Want to know anything else, or ready to message the lister?`,
-        },
-      ]);
-    }, 700);
-  };
-
-  const handleChatSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    const newMsg = chatInput;
-    setChatInput("");
-    sendChat(newMsg);
-  };
-
-  const sendChat = (newMsg: string) => {
-    if (!newMsg.trim() || isTyping) return;
-    if (!user) { setShowSignupPrompt(true); return; }
-    setIsTyping(true);
-    setMessages((prev) => [...prev, { role: "user", content: newMsg }]);
-
-    const allMessages = [...messages, { role: "user" as const, content: newMsg }];
-    fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(sessionTokenRef.current ? { Authorization: `Bearer ${sessionTokenRef.current}` } : {}) },
-      body: JSON.stringify({
-        messages: allMessages,
-        listings,
-        savedIds: Array.from(savedIds),
-        selectedListing,
-      }),
-    })
-      .then((r) => r.json())
-      .then(async (data) => {
-        setIsTyping(false);
-        const numericScores: Record<number, number> = {};
-        if (data.scores) {
-          Object.entries(data.scores).forEach(([k, v]) => { numericScores[Number(k)] = v as number; });
-          setMatchScores(numericScores);
-        }
-        const suggested = data.suggestedListingId ? listings.find((l) => l.id === data.suggestedListingId) ?? null : null;
-
-        if (data.rankedIds) applyRankedIds(data.rankedIds, listings, numericScores);
-        if (Array.isArray(data.suggestions) && data.suggestions.length > 0) setSuggestions(data.suggestions);
-        setMessages((prev) => [
-          ...prev,
-          { role: "ai", content: data.content || "Sorry, I couldn't get a response.", suggestedListing: suggested ?? undefined },
-        ]);
-      })
-      .catch(() => {
-        setIsTyping(false);
-        setMessages((prev) => [
-          ...prev,
-          { role: "ai", content: "Something went wrong. Please try again." },
-        ]);
-      });
+    router.push(browsePath(listing.id), { scroll: false });
   };
 
   const navigateToListing = (dir: "next" | "prev") => {
-    if (!selectedListing) return;
-    const idx = displayedListings.findIndex((l) => l.id === selectedListing.id);
-    if (dir === "next") {
-      const next = displayedListings[idx + 1];
-      if (next) handleSelectListing(next, true);
-      else router.push("/", { scroll: false });
-    } else {
-      const prev = displayedListings[idx - 1];
-      if (prev) handleSelectListing(prev, true);
-    }
+    const idx = visibleListings.findIndex((l) => l.id === selectedListing?.id);
+    const target = visibleListings[idx + (dir === "next" ? 1 : -1)];
+    if (idx >= 0 && target) openListing(target);
   };
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isTyping]);
-
-  useEffect(() => {
-    if (hasSearched) {
-      setTimeout(() => chatInputRef.current?.focus(), 400);
-    }
-  }, [hasSearched]);
+  const profileIncomplete = !userProfile ||
+    !userProfile.name?.trim() ||
+    !userProfile.age ||
+    !userProfile.major?.trim() ||
+    !userProfile.year_in_school?.trim() ||
+    !userProfile.gender?.trim();
 
   return (
-    <div
-      className="h-[100dvh] overflow-hidden flex flex-col"
-      style={{ backgroundColor: "#F4F2EC" }}
-    >
+    <div className="min-h-[100dvh] flex flex-col" style={{ backgroundColor: "#F4F2EC" }}>
       <Navbar />
       {user && <OnboardingTooltip />}
 
-      {showSignupPrompt && (
-        <SignupPromptModal listingCount={listingCount} onClose={() => setShowSignupPrompt(false)} />
-      )}
-
       {showProfileModal && (
         <ProfileModal
+          initialName={userProfile?.name ?? ""}
           onClose={() => setShowProfileModal(false)}
           onSave={async (p) => {
+            if (!userId) return;
+            const { error } = await supabase.from("profiles").upsert({ user_id: userId, ...p, updated_at: new Date().toISOString() });
+            if (error) return;
             setUserProfile(p);
             setShowProfileModal(false);
-            if (user) {
-              await supabase.from("profiles").upsert({ user_id: user.id, ...p, updated_at: new Date().toISOString() });
-            }
           }}
         />
       )}
@@ -884,474 +699,172 @@ function BrowseContent() {
       {showMessageModal && selectedListing && (
         <MessageModal
           listing={selectedListing}
-          onClose={() => { setShowMessageModal(false); setMessageDraft(undefined); }}
-          userId={user?.id ?? null}
-          defaultMessage={messageDraft}
+          listerName={people[selectedListing.user_id]?.name ?? null}
+          onClose={() => setShowMessageModal(false)}
+          userId={userId ?? null}
         />
       )}
 
-      <AnimatePresence mode="wait">
-        {!hasSearched ? (
-          /* ── Initial centered view ── */
-          <motion.div
-            key="initial"
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0, y: -16 }}
-            transition={{ duration: 0.25 }}
-            className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pb-16 sm:pb-24"
-          >
-            <h1 className="text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight text-gray-950 text-center mb-3 leading-[1.1]">
-              What are you<br />looking for?
-            </h1>
-            <p className="text-gray-400 text-sm sm:text-base mb-6 sm:mb-8 text-center">
-              Describe your ideal sublet and our AI will find the best matches.
-            </p>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleInitialSearch(query);
-              }}
-              className="w-full max-w-2xl"
-            >
-              <div className="relative bg-white rounded-2xl border border-black/[0.08] shadow-sm">
-                <textarea
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      handleInitialSearch(query);
-                    }
-                  }}
-                  placeholder="e.g. Looking for a private room near campus under $1,400, female roommates only, available June..."
-                  rows={3}
-                  className="w-full px-5 pt-4 pb-12 text-sm text-gray-900 placeholder-gray-400 outline-none resize-none bg-transparent rounded-2xl"
-                />
-                <div className="absolute bottom-3 right-3">
-                  <button
-                    type="submit"
-                    className="w-8 h-8 bg-black rounded-full flex items-center justify-center hover:bg-gray-800 transition-colors cursor-pointer"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
-                      <path
-                        d="M7 11V3M7 3L3 7M7 3L11 7"
-                        stroke="white"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            <div className="mt-4 flex flex-wrap sm:flex-wrap gap-2 justify-center max-w-2xl overflow-x-auto">
-              {EXAMPLE_PROMPTS.map((prompt) => (
-                <button
-                  key={prompt}
-                  onClick={() => handleInitialSearch(prompt)}
-                  className="px-3 py-1.5 bg-white border border-black/[0.08] rounded-full text-xs text-gray-600 hover:border-gray-400 hover:text-gray-900 transition-all cursor-pointer shadow-sm"
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          </motion.div>
+      <main className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
+        {selectedListing && user ? (
+          <ListingDetail
+            key={selectedListing.id}
+            listing={selectedListing}
+            lister={people[selectedListing.user_id]}
+            isOwn={selectedListing.user_id === userId}
+            displayedListings={visibleListings}
+            savedIds={savedIds}
+            photoIndex={photoIndex}
+            setPhotoIndex={setPhotoIndex}
+            onBack={() => router.push(browsePath(), { scroll: false })}
+            onNavigate={navigateToListing}
+            onToggleSave={toggleSave}
+            onMessage={() => setShowMessageModal(true)}
+          />
         ) : (
-          /* ── Split screen view ── */
-          <motion.div
-            key="results"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
-            className="flex-1 flex relative"
-            style={{ height: "calc(100dvh - 56px)" }}
-          >
-            {/* Left: Chat panel — hidden on mobile, shown as overlay when mobileChatOpen */}
-            <div className={`
-              sm:w-[340px] sm:flex-shrink-0 sm:border-r sm:border-black/[0.06] sm:flex sm:flex-col sm:bg-white/60 sm:backdrop-blur-sm sm:static sm:z-auto
-              fixed inset-0 z-30 flex flex-col bg-white/95 backdrop-blur-md border-r border-black/[0.06]
-              transition-transform duration-300 ease-in-out
-              ${mobileChatOpen ? "translate-y-0" : "translate-y-full sm:translate-y-0"}
-            `}>
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {/* Prompt suggestions — above the conversation; update with the conversation */}
-                {!isTyping && suggestions.length > 0 && (
-                  <div className="pb-1">
-                    <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide mb-2 px-1">{messages.length === 0 ? "Try asking" : "Refine your search"}</p>
-                    <div className="flex flex-col gap-1.5">
-                      {suggestions.map((s) => (
-                        <button
-                          key={s}
-                          onClick={() => sendChat(s)}
-                          className="w-full text-left px-3 py-2.5 bg-white border border-black/[0.06] rounded-xl text-xs text-gray-700 hover:border-black/20 hover:shadow-sm transition-all cursor-pointer flex items-center gap-2 group"
-                        >
-                          <svg className="text-gray-300 group-hover:text-gray-500 transition-colors flex-shrink-0" width="12" height="12" viewBox="0 0 14 14" fill="none">
-                            <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.4" />
-                            <path d="M9.5 9.5L12.5 12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                          </svg>
-                          {s}
-                        </button>
-                      ))}
+          <>
+            <div className="flex items-center justify-between gap-4 mb-4 sm:mb-5">
+              <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-gray-950">Student sublets near Berkeley</h1>
+              <Link
+                href={user ? "/create" : loginPath("/create")}
+                className="flex-shrink-0 px-4 py-2.5 bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-colors"
+              >
+                Post a sublet
+              </Link>
+            </div>
+
+            <div className="mb-5 sm:mb-6">
+              <ListingFilterBar filters={filters} onChange={changeFilters} />
+            </div>
+
+            {authLoading ? null : !user ? (
+              <LoginGate filters={filters} nextPath={browsePath(listingId)} forListing={!!listingId} />
+            ) : (
+              <>
+                {profileLoaded && !profileBannerDismissed && profileIncomplete && (
+                  <div className="flex items-center justify-between gap-3 mb-4 px-4 py-3 bg-black/[0.04] rounded-2xl">
+                    <p className="text-sm text-gray-700">
+                      <span className="font-medium">Complete your profile</span>
+                      <span className="text-gray-500"> so people know who they&apos;re talking to</span>
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button onClick={() => setShowProfileModal(true)} className="text-sm font-semibold text-gray-900 hover:underline cursor-pointer">
+                        Complete →
+                      </button>
+                      <button
+                        onClick={() => setProfileBannerDismissed(true)}
+                        className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-black/10 transition-colors cursor-pointer"
+                        aria-label="Dismiss"
+                      >
+                        <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
+                          <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="#6b7280" strokeWidth="1.5" strokeLinecap="round"/>
+                        </svg>
+                      </button>
                     </div>
                   </div>
                 )}
 
-                {messages.map((msg, i) => (
-                  <div
-                    key={i}
-                    className={`flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    {msg.role === "ai" && (
-                      <div className="w-5 h-5 bg-black rounded-md flex items-center justify-center flex-shrink-0 mb-0.5 self-start mt-0.5">
-                        <span className="text-white text-[8px] font-bold">N</span>
-                      </div>
+                {loadError ? (
+                  <p className="text-sm text-gray-500 py-16 text-center">Couldn&apos;t load sublets. Refresh the page to try again.</p>
+                ) : listings === null ? (
+                  <p className="text-sm text-gray-400 py-16 text-center">Loading…</p>
+                ) : (
+                  <>
+                    {listingId && (
+                      <p className="text-sm text-gray-700 mb-4 px-4 py-3 bg-black/[0.04] rounded-2xl">That sublet is no longer available. Here are others.</p>
                     )}
-                    <div className={`max-w-[85%] ${msg.role === "user" ? "" : "flex-1"}`}>
-                      <div
-                        className={`px-3 py-2 rounded-2xl text-xs leading-relaxed whitespace-pre-line ${
-                          msg.role === "user"
-                            ? "bg-black text-white rounded-br-sm inline-block"
-                            : "bg-white border border-black/[0.06] text-gray-800 rounded-bl-sm shadow-sm"
-                        }`}
-                      >
-                        {msg.content}
+                    <p aria-live="polite" className="text-sm text-gray-500 mb-4">
+                      <span className="font-semibold text-gray-900">{visibleListings.length} sublet{visibleListings.length !== 1 ? "s" : ""}</span>
+                      {hasFilters(filters) ? ` match${visibleListings.length === 1 ? "es" : ""} your search` : " available"}
+                    </p>
+                    {visibleListings.length === 0 ? (
+                      <div className="text-center py-16 text-sm text-gray-500">
+                        <p>{hasFilters(filters) ? "Nothing matches. Try wider dates or a higher price." : "No sublets yet. Check back soon."}</p>
+                        <Link href="/requests" className="inline-block mt-3 font-semibold text-gray-900 hover:underline">
+                          Post what you&apos;re looking for →
+                        </Link>
                       </div>
-                      {msg.suggestedListing && (
-                        <div className="mt-2">
-                          <button
-                            onClick={() => handleSelectListing(msg.suggestedListing!)}
-                            className="w-full text-left bg-white border-2 border-black/10 rounded-xl p-2.5 hover:border-black/20 hover:shadow-sm transition-all cursor-pointer flex gap-2.5 items-center group"
-                          >
-                            <div className={`w-12 h-12 rounded-lg flex-shrink-0 overflow-hidden ${msg.suggestedListing.photos?.[0] ? "" : `bg-gradient-to-br ${GRADIENTS[msg.suggestedListing.id % GRADIENTS.length]}`}`}>
-                              {msg.suggestedListing.photos?.[0] && (
-                                <img src={msg.suggestedListing.photos[0]} alt={msg.suggestedListing.address} className="w-full h-full object-cover" />
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[10px] text-gray-400 capitalize">{msg.suggestedListing.type}</p>
-                              <p className="text-xs font-semibold text-gray-900 truncate">{msg.suggestedListing.address}</p>
-                              <p className="text-[10px] text-gray-500">${msg.suggestedListing.price.toLocaleString()}/mo</p>
-                            </div>
-                            <div className="flex-shrink-0 flex flex-col items-end gap-1">
-                              {matchScores[msg.suggestedListing.id] !== undefined && (
-                                <span className="text-[10px] font-semibold text-green-600 bg-green-50 px-1.5 py-0.5 rounded-full">
-                                  {matchScores[msg.suggestedListing.id]}%
-                                </span>
-                              )}
-                              <span className="text-[10px] text-black font-medium group-hover:underline">View →</span>
-                            </div>
-                          </button>
-                        </div>
-                      )}
-                      {msg.listings && msg.listings.length > 0 && (
-                        <div className="mt-2 space-y-2">
-                          {msg.listings.map((l) => (
-                            <button
-                              key={l.id}
-                              onClick={() => handleSelectListing(l)}
-                              className="w-full text-left bg-white border border-black/[0.06] rounded-xl p-2.5 hover:shadow-sm transition-shadow cursor-pointer flex gap-2.5 items-center"
-                            >
-                              <div className={`w-10 h-10 rounded-lg flex-shrink-0 ${l.photos?.[0] ? "" : `bg-gradient-to-br ${GRADIENTS[l.id % GRADIENTS.length]}`}`}>
-                                {l.photos?.[0] && (
-                                  <img src={l.photos[0]} alt={l.address} className="w-full h-full object-cover rounded-lg" />
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-gray-900 truncate">{l.address}</p>
-                                <p className="text-[10px] text-gray-400">${l.price.toLocaleString()}/mo · {formatType(l.type)}</p>
-                              </div>
-                              <svg className="ml-auto flex-shrink-0 text-gray-300" width="12" height="12" viewBox="0 0 14 14" fill="none">
-                                <path d="M5 3L9 7L5 11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-                              </svg>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-
-                {isTyping && (
-                  <div className="flex items-end gap-2">
-                    <div className="w-5 h-5 bg-black rounded-md flex items-center justify-center flex-shrink-0">
-                      <span className="text-white text-[8px] font-bold">N</span>
-                    </div>
-                    <div className="px-3 py-2.5 bg-white border border-black/[0.06] rounded-2xl rounded-bl-sm shadow-sm">
-                      <div className="flex gap-1">
-                        {[0, 1, 2].map((i) => (
-                          <div
-                            key={i}
-                            className="w-1.5 h-1.5 bg-gray-300 rounded-full"
-                            style={{ animation: `bounce 1.2s ease-in-out ${i * 0.2}s infinite` }}
+                    ) : (
+                      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                        {visibleListings.map((listing) => (
+                          <ListingCard
+                            key={listing.id}
+                            listing={listing}
+                            href={browsePath(listing.id)}
+                            isOwn={listing.user_id === userId}
+                            isSaved={savedIds.has(listing.id)}
+                            onOpen={() => openListing(listing)}
+                            onToggleSave={() => toggleSave(listing)}
                           />
                         ))}
                       </div>
-                    </div>
-                  </div>
-                )}
-
-                <div ref={messagesEndRef} />
-              </div>
-
-              <form onSubmit={handleChatSend} className="p-3 border-t border-black/[0.06]">
-                <div className="relative bg-white rounded-xl border border-black/[0.08]">
-                  <input
-                    ref={chatInputRef}
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Ask anything..."
-                    className="w-full px-4 py-2.5 pr-10 text-xs text-gray-900 placeholder-gray-400 outline-none bg-transparent rounded-xl"
-                  />
-                  <button
-                    type="submit"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 bg-black rounded-full flex items-center justify-center hover:bg-gray-800 transition-colors cursor-pointer"
-                  >
-                    <svg width="10" height="10" viewBox="0 0 14 14" fill="none">
-                      <path
-                        d="M7 11V3M7 3L3 7M7 3L11 7"
-                        stroke="white"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-              </form>
-              {/* Mobile close button */}
-              <button
-                onClick={() => setMobileChatOpen(false)}
-                className="sm:hidden mx-3 mb-3 w-full py-2.5 bg-gray-100 text-gray-700 text-sm font-medium rounded-xl hover:bg-gray-200 transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <path d="M9 11L5 7L9 3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-                Back to listings
-              </button>
-            </div>
-
-            {/* Mobile overlay backdrop */}
-            {mobileChatOpen && (
-              <div
-                className="sm:hidden fixed inset-0 z-20 bg-black/20"
-                onClick={() => setMobileChatOpen(false)}
-              />
-            )}
-
-            {/* Right: Listings grid or Detail panel */}
-            <div className="flex-1 overflow-hidden flex flex-col">
-              <div className="flex-1 overflow-hidden relative">
-              <AnimatePresence mode="wait">
-                {selectedListing ? (
-                  /* ── Detail panel ── */
-                  <motion.div
-                    key={`detail-${selectedListing.id}`}
-                    initial={{ x: 48, opacity: 0 }}
-                    animate={{ x: 0, opacity: 1 }}
-                    exit={{ x: 48, opacity: 0 }}
-                    transition={{ duration: 0.25, ease: "easeOut" }}
-                    className="absolute inset-0"
-                  >
-                    <ListingDetail
-                      listing={selectedListing}
-                      displayedListings={displayedListings}
-                      savedIds={savedIds}
-                      matchScores={matchScores}
-                      photoIndex={photoIndex}
-                      setPhotoIndex={setPhotoIndex}
-                      onBack={() => router.push("/", { scroll: false })}
-                      onNavigate={navigateToListing}
-                      onToggleSave={toggleSave}
-                      onMessage={() => setShowMessageModal(true)}
-                    />
-                  </motion.div>
-                ) : (
-                  /* ── Grid panel ── */
-                  <motion.div
-                    key="grid"
-                    initial={{ x: -24, opacity: 0 }}
-                    animate={{ x: 0, opacity: 1 }}
-                    exit={{ x: -24, opacity: 0 }}
-                    transition={{ duration: 0.2, ease: "easeOut" }}
-                    className="absolute inset-0 overflow-y-auto p-3 sm:p-6 pb-20 sm:pb-6"
-                  >
-                    {/* Profile completion banner */}
-                    {profileLoaded && user && !profileBannerDismissed &&
-                      (!userProfile ||
-                        !userProfile.name?.trim() ||
-                        !userProfile.age ||
-                        !userProfile.major?.trim() ||
-                        !userProfile.year_in_school?.trim() ||
-                        !userProfile.gender?.trim()
-                      ) && (
-                      <div className="flex items-center justify-between gap-3 mb-4 px-4 py-3 bg-black/[0.04] rounded-2xl">
-                        <p className="text-sm text-gray-700">
-                          <span className="font-medium">Complete your profile</span>
-                          <span className="text-gray-500"> — so listers can learn a bit about you</span>
-                        </p>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            onClick={() => setShowProfileModal(true)}
-                            className="text-sm font-semibold text-gray-900 hover:underline cursor-pointer"
-                          >
-                            Complete →
-                          </button>
-                          <button
-                            onClick={() => setProfileBannerDismissed(true)}
-                            className="w-5 h-5 flex items-center justify-center rounded-full hover:bg-black/10 transition-colors cursor-pointer"
-                            aria-label="Dismiss"
-                          >
-                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
-                              <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="#6b7280" strokeWidth="1.5" strokeLinecap="round"/>
-                            </svg>
-                          </button>
-                        </div>
-                      </div>
                     )}
-
-                    <div className="mb-5">
-                      <p className="text-sm text-gray-500">
-                        <span className="font-semibold text-gray-900">
-                          {displayedListings.length} listing{displayedListings.length !== 1 ? "s" : ""}
-                        </span>{" "}
-                        found
-                      </p>
-                    </div>
-
-                    {displayedListings.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center h-48 text-gray-400 text-sm">
-                        No listings yet — check back soon.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
-                        {displayedListings.map((listing, i) => {
-                          const gradient = GRADIENTS[i % GRADIENTS.length];
-                          const firstPhoto = listing.photos?.[0] ?? null;
-                          const availDate = new Date(listing.available_from).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                          });
-                          const genderLabel =
-                            listing.gender_preference === "female"
-                              ? "Female only"
-                              : listing.gender_preference === "male"
-                              ? "Male only"
-                              : "Any gender";
-
-                          return (
-                            <motion.a
-                              key={listing.id}
-                              href={`/?listing=${listing.id}`}
-                              initial={{ opacity: 0, y: 20 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{ delay: i * 0.07, duration: 0.3 }}
-                              onClick={(e) => { e.preventDefault(); handleSelectListing(listing); }}
-                              className="text-left bg-white rounded-2xl border border-black/[0.06] overflow-hidden hover:shadow-md transition-shadow cursor-pointer group block"
-                            >
-                              <div className={`h-32 relative ${firstPhoto ? "" : `bg-gradient-to-br ${gradient}`}`}>
-                                {firstPhoto && (
-                                  <img
-                                    src={firstPhoto}
-                                    alt={listing.address}
-                                    className="w-full h-full object-cover"
-                                  />
-                                )}
-                                <div className="absolute top-2 right-2 px-2 py-0.5 bg-black/70 rounded-full text-white text-[10px] font-medium backdrop-blur-sm">
-                                  {listing.photos?.length ?? 0} photo{listing.photos?.length !== 1 ? "s" : ""}
-                                </div>
-                                {matchScores[listing.id] !== undefined && (
-                                  <div className={`absolute bottom-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold backdrop-blur-sm ${
-                                    matchScores[listing.id] >= 80
-                                      ? "bg-green-500/90 text-white"
-                                      : matchScores[listing.id] >= 50
-                                      ? "bg-amber-400/90 text-white"
-                                      : "bg-gray-500/80 text-white"
-                                  }`}>
-                                    {matchScores[listing.id]}% match
-                                  </div>
-                                )}
-                                {listing.user_id === user?.id ? (
-                                  <div className="absolute top-2 left-2 px-2 py-0.5 bg-white/90 backdrop-blur-sm rounded-full text-[10px] font-semibold text-gray-700">
-                                    Your listing
-                                  </div>
-                                ) : (
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); toggleSave(listing); }}
-                                  className={`absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                    savedIds.has(listing.id)
-                                      ? "bg-black opacity-100"
-                                      : "bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100"
-                                  }`}
-                                  title={savedIds.has(listing.id) ? "Unsave" : "Save"}
-                                >
-                                  <svg width="10" height="10" viewBox="0 0 14 14" fill="none">
-                                    <path d="M2 2.5C2 1.95 2.45 1.5 3 1.5H11C11.55 1.5 12 1.95 12 2.5V12.5L7 10L2 12.5V2.5Z"
-                                      fill={savedIds.has(listing.id) ? "white" : "none"}
-                                      stroke="white" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-                                  </svg>
-                                </button>
-                                )}
-                              </div>
-                              <div className="p-3.5">
-                                <p className="text-[10px] text-gray-400 mb-1">{formatType(listing.type)}</p>
-                                <h3 className="font-semibold text-gray-900 text-sm leading-tight mb-0.5 line-clamp-1">
-                                  {listing.title ?? listing.address}
-                                </h3>
-                                {listing.title && (
-                                  <p className="text-[10px] text-gray-400 mb-1.5 line-clamp-1">{listing.address}</p>
-                                )}
-                                <div className="flex items-center justify-between">
-                                  <p className="text-sm font-bold text-gray-900">
-                                    ${listing.price.toLocaleString()}
-                                    <span className="text-xs font-normal text-gray-400">/mo</span>
-                                  </p>
-                                  <span className="text-[10px] text-gray-400">Avail. {availDate}</span>
-                                </div>
-                                <div className="mt-2 flex gap-1.5 flex-wrap">
-                                  <span className="px-2 py-0.5 bg-gray-100 rounded-full text-[10px] text-gray-500">
-                                    {genderLabel}
-                                  </span>
-                                  {listing.furnished && (
-                                    <span className="px-2 py-0.5 bg-gray-100 rounded-full text-[10px] text-gray-500">
-                                      Furnished
-                                    </span>
-                                  )}
-                                  {listing.utilities_included && (
-                                    <span className="px-2 py-0.5 bg-gray-100 rounded-full text-[10px] text-gray-500">
-                                      Utils incl.
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </motion.a>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </motion.div>
+                  </>
                 )}
-              </AnimatePresence>
-              </div>
-            </div>
-
-            {/* Mobile floating AI Search button */}
-            {!mobileChatOpen && (
-              <button
-                onClick={() => setMobileChatOpen(true)}
-                className="sm:hidden fixed bottom-6 right-4 z-20 flex items-center gap-2 px-4 py-3 bg-black text-white text-sm font-semibold rounded-full shadow-lg hover:bg-gray-800 active:scale-95 transition-all cursor-pointer"
-              >
-                <div className="w-4 h-4 rounded bg-white/20 flex items-center justify-center flex-shrink-0">
-                  <span className="text-white text-[8px] font-bold">N</span>
-                </div>
-                AI Search
-              </button>
+              </>
             )}
-          </motion.div>
+          </>
         )}
-      </AnimatePresence>
+      </main>
+    </div>
+  );
+}
+
+function ListingCard({
+  listing,
+  href,
+  isOwn,
+  isSaved,
+  onOpen,
+  onToggleSave,
+}: {
+  listing: Listing;
+  href: string;
+  isOwn: boolean;
+  isSaved: boolean;
+  onOpen: () => void;
+  onToggleSave: () => void;
+}) {
+  const photo = listing.photos?.[0];
+  return (
+    <div className="relative bg-white rounded-2xl border border-black/[0.06] overflow-hidden hover:shadow-md transition-shadow">
+      <a
+        href={href}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return; // let the browser open a new tab
+          e.preventDefault();
+          onOpen();
+        }}
+        className="block"
+      >
+        <div className={`h-32 sm:h-40 ${photo ? "" : `bg-gradient-to-br ${GRADIENTS[listing.id % GRADIENTS.length]}`}`}>
+          {photo && <img src={photo} alt="" className="w-full h-full object-cover" />}
+        </div>
+        <div className="p-3.5">
+          <p className="text-base font-bold text-gray-900">
+            ${listing.price.toLocaleString()}<span className="text-xs font-normal text-gray-500">/mo</span>
+          </p>
+          <h2 className="font-medium text-gray-900 text-sm leading-tight mt-0.5 line-clamp-1">{listing.title ?? listing.address}</h2>
+          <p className="text-xs text-gray-500 mt-1">{formatType(listing.type)}</p>
+          <p className="text-xs text-gray-500 mt-0.5">{formatRange(listing)}</p>
+          {listing.dwinelle_distance != null && <p className="text-xs text-gray-500 mt-0.5">{listing.dwinelle_distance} min walk</p>}
+        </div>
+      </a>
+      {isOwn ? (
+        <div className="absolute top-2 left-2 px-2 py-0.5 bg-white/90 rounded-full text-[11px] font-semibold text-gray-700">Your listing</div>
+      ) : (
+        <button
+          onClick={onToggleSave}
+          aria-pressed={isSaved}
+          aria-label={isSaved ? "Unsave" : "Save"}
+          className={`absolute top-2 right-2 w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${isSaved ? "bg-black" : "bg-black/40 hover:bg-black/60"}`}
+        >
+          <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
+            <path d="M2 2.5C2 1.95 2.45 1.5 3 1.5H11C11.55 1.5 12 1.95 12 2.5V12.5L7 10L2 12.5V2.5Z"
+              fill={isSaved ? "white" : "none"} stroke="white" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </button>
+      )}
     </div>
   );
 }

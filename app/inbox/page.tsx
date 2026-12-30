@@ -5,6 +5,7 @@ import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
+import { fetchPeople, type Person } from "@/lib/people";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -16,14 +17,6 @@ type DbMessage = {
   content: string;
   created_at: string;
   listing?: { id: number; title?: string | null; address: string; type: string; user_id: string } | null;
-};
-
-type MatchRecord = {
-  id: string;
-  listing_id: number;
-  renter_id: string;
-  lister_id: string;
-  matched_at: string | null;
 };
 
 type Notification = {
@@ -66,70 +59,6 @@ function formatTimestamp(ts: string): string {
   return date.toLocaleString("en-US", { month: "short", day: "numeric" });
 }
 
-// ─── Match Modal ──────────────────────────────────────────────────────────────
-
-function MatchModal({
-  otherName,
-  listingAddress,
-  onDismiss,
-}: {
-  otherName: string;
-  listingAddress: string;
-  onDismiss: () => void;
-}) {
-  return (
-    <>
-      <style>{`
-        @keyframes modal-in {
-          0%   { transform: scale(0.95) translateY(8px); opacity: 0; }
-          100% { transform: scale(1) translateY(0);      opacity: 1; }
-        }
-      `}</style>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 flex items-center justify-center"
-        style={{ zIndex: 150, backgroundColor: "rgba(0,0,0,0.4)", backdropFilter: "blur(4px)" }}
-        onClick={onDismiss}
-      >
-        {/* Card */}
-        <div
-          className="bg-white rounded-3xl shadow-2xl p-8 max-w-sm w-full mx-4 text-center"
-          style={{ animation: "modal-in 0.25s ease-out both" }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Icon */}
-          <div className="w-14 h-14 rounded-full bg-green-50 border border-green-100 flex items-center justify-center mx-auto mb-5">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-              <path d="M20 6L9 17l-5-5" stroke="#16a34a" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          </div>
-
-          {/* Text */}
-          <h2 className="text-xl font-bold text-gray-950 tracking-tight">You&apos;re connected</h2>
-          <p className="text-gray-500 text-sm mt-2 leading-relaxed">
-            You and <span className="text-gray-900 font-semibold">{otherName}</span> both expressed interest in{" "}
-            <span className="text-gray-900 font-medium">{listingAddress}</span>.
-          </p>
-
-          {/* Name unlock note */}
-          <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 bg-green-50 rounded-full">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
-            <span className="text-green-700 text-xs font-medium">Names are now visible</span>
-          </div>
-
-          {/* Button */}
-          <button
-            onClick={onDismiss}
-            className="mt-6 w-full py-2.5 bg-black text-white text-sm font-semibold rounded-full hover:bg-gray-800 transition-colors cursor-pointer"
-          >
-            Keep chatting
-          </button>
-        </div>
-      </div>
-    </>
-  );
-}
-
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function Inbox() {
@@ -138,32 +67,16 @@ export default function Inbox() {
 
   const [tab, setTab] = useState<Tab>("messages");
   const [allMessages, setAllMessages] = useState<DbMessage[]>([]);
-  const [matches, setMatches] = useState<MatchRecord[]>([]);
-  const [myInterests, setMyInterests] = useState<Set<string>>(new Set()); // `${listingId}__${renterId}`
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [otherProfiles, setOtherProfiles] = useState<Record<string, string>>({}); // userId → name
+  const [people, setPeople] = useState<Record<string, Person>>({}); // userId → first name and school
   const [fetching, setFetching] = useState(true);
   const [selectedConvKey, setSelectedConvKey] = useState<string | null>(null);
   const [mobileShowThread, setMobileShowThread] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
-  const [celebration, setCelebration] = useState<{ otherUserId: string; listingAddress: string } | null>(null);
-  const shownMatchIds = useRef<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // ── Data fetching ──────────────────────────────────────────────────────────
-
-  const fetchOtherProfile = useCallback(async (userId: string) => {
-    if (otherProfiles[userId]) return;
-    const { data } = await supabase
-      .from("profiles")
-      .select("user_id, name")
-      .eq("user_id", userId)
-      .single();
-    if (data?.name) {
-      setOtherProfiles((prev) => ({ ...prev, [userId]: data.name }));
-    }
-  }, [otherProfiles]);
 
   // Our own messages arrive twice: from the insert and from the live subscription
   const addMessage = useCallback((msg: DbMessage) => {
@@ -173,41 +86,23 @@ export default function Inbox() {
   const fetchData = useCallback(async () => {
     if (!user) return;
 
-    const [msgsResult, matchesResult, notifsResult, interestsResult] = await Promise.all([
+    const [msgsResult, notifsResult] = await Promise.all([
       supabase
         .from("messages")
         .select("*, listing:listings(id, title, address, type, user_id)")
         .order("created_at", { ascending: true }),
       supabase
-        .from("matches")
-        .select("*")
-        .or(`renter_id.eq.${user.id},lister_id.eq.${user.id}`),
-      supabase
         .from("notifications")
         .select("*, listing:listings(title, address, type, price)")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false }),
-      supabase.from("match_interests").select("listing_id, renter_id"),
     ]);
 
     if (msgsResult.data) setAllMessages(msgsResult.data as DbMessage[]);
-    if (matchesResult.data) {
-      setMatches(matchesResult.data as MatchRecord[]);
-      // Pre-fetch profiles for already-matched conversations
-      for (const m of matchesResult.data) {
-        if (m.matched_at) {
-          const otherId = m.renter_id === user.id ? m.lister_id : m.renter_id;
-          fetchOtherProfile(otherId);
-        }
-      }
-    }
-    if (interestsResult.data) {
-      setMyInterests(new Set(interestsResult.data.map((r) => `${r.listing_id}__${r.renter_id}`)));
-    }
     if (notifsResult.data) setNotifications(notifsResult.data as Notification[]);
 
     setFetching(false);
-  }, [user, fetchOtherProfile]);
+  }, [user]);
 
   useEffect(() => {
     if (loading) return;
@@ -229,37 +124,10 @@ export default function Inbox() {
       })
       .subscribe();
 
-    // Matches subscription — triggers celebration when other person clicks Match
-    const matchChannel = supabase
-      .channel("inbox_matches")
-      .on("postgres_changes", { event: "*", schema: "public", table: "matches" }, async (payload) => {
-        const m = payload.new as MatchRecord;
-        if (m.renter_id !== user.id && m.lister_id !== user.id) return;
-        setMatches((prev) => {
-          const idx = prev.findIndex((x) => x.id === m.id);
-          return idx >= 0 ? prev.map((x, i) => (i === idx ? m : x)) : [...prev, m];
-        });
-        // Show celebration if new mutual match and not already shown
-        if (m.matched_at && !shownMatchIds.current.has(m.id)) {
-          shownMatchIds.current.add(m.id);
-          const otherId = m.renter_id === user.id ? m.lister_id : m.renter_id;
-          await fetchOtherProfile(otherId);
-          // Get listing address from messages
-          setAllMessages((msgs) => {
-            const msg = msgs.find((msg) => msg.listing_id === m.listing_id);
-            const addr = msg?.listing?.address ?? "the listing";
-            setCelebration({ otherUserId: otherId, listingAddress: addr });
-            return msgs;
-          });
-        }
-      })
-      .subscribe();
-
     return () => {
       supabase.removeChannel(msgChannel);
-      supabase.removeChannel(matchChannel);
     };
-  }, [user, loading, router, fetchData, fetchOtherProfile, addMessage]);
+  }, [user, loading, router, fetchData, addMessage]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -307,77 +175,10 @@ export default function Inbox() {
     }
   }, [firstConversationKey, selectedConvKey]);
 
-  // ── Match helpers ─────────────────────────────────────────────────────────
-
-  const getMatchForConv = useCallback(
-    (conv: Conversation): MatchRecord | undefined => {
-      if (!user) return undefined;
-      const renterId = conv.listing_user_id === user.id ? conv.other_user_id : user.id;
-      return matches.find(
-        (m) =>
-          m.listing_id === conv.listing_id &&
-          m.lister_id === conv.listing_user_id &&
-          m.renter_id === renterId
-      );
-    },
-    [matches, user]
-  );
-
-  const handleMatchToggle = async (conv: Conversation) => {
-    if (!user) return;
-
-    const iAmLister = conv.listing_user_id === user.id;
-    const renter_id = iAmLister ? conv.other_user_id : user.id;
-
-    const existing = getMatchForConv(conv);
-    const interestKey = `${conv.listing_id}__${renter_id}`;
-    const newValue = !myInterests.has(interestKey);
-
-    // The database records only our side and decides whether it's mutual.
-    const { data, error } = await supabase.rpc("set_match_interest", {
-      p_listing_id: conv.listing_id,
-      p_renter_id: renter_id,
-      p_interested: newValue,
-    });
-    if (error) { console.error("set_match_interest:", error); return; }
-
-    setMyInterests((prev) => {
-      const nextSet = new Set(prev);
-      if (newValue) nextSet.add(interestKey);
-      else nextSet.delete(interestKey);
-      return nextSet;
-    });
-
-    // No match row until interest has been mutual at least once
-    const result = (data as MatchRecord[])[0];
-    if (!result) return;
-
-    setMatches((prev) => {
-      const idx = prev.findIndex((m) => m.id === result.id);
-      return idx >= 0 ? prev.map((m, i) => (i === idx ? result : m)) : [...prev, result];
-    });
-
-    if (result.matched_at && !existing?.matched_at && !shownMatchIds.current.has(result.id)) {
-      shownMatchIds.current.add(result.id);
-      await fetchOtherProfile(conv.other_user_id);
-      setCelebration({ otherUserId: conv.other_user_id, listingAddress: conv.listing_address });
-
-      // Fire-and-forget match notification emails to both parties
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (!session?.access_token) return;
-        fetch("/api/notify/match", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            match_id: result.id,
-          }),
-        }).catch(() => {});
-      });
-    }
-  };
+  const otherIds = [...new Set(conversations.map((c) => c.other_user_id))].sort().join(",");
+  useEffect(() => {
+    if (otherIds) fetchPeople(otherIds.split(",")).then((found) => setPeople((prev) => ({ ...prev, ...found })));
+  }, [otherIds]);
 
   // ── Reply ─────────────────────────────────────────────────────────────────
 
@@ -452,15 +253,6 @@ export default function Inbox() {
     <div className="min-h-screen flex flex-col" style={bgStyle}>
       <Navbar />
 
-      {/* Match celebration overlay */}
-      {celebration && (
-        <MatchModal
-          otherName={otherProfiles[celebration.otherUserId] ?? "A student"}
-          listingAddress={celebration.listingAddress}
-          onDismiss={() => setCelebration(null)}
-        />
-      )}
-
       <div className="flex-1 flex flex-col max-w-5xl mx-auto w-full px-4 py-6 sm:py-8">
         <div className="mb-4 sm:mb-5">
           <h1 className="text-xl sm:text-2xl font-bold text-gray-950 tracking-tight">Inbox</h1>
@@ -508,17 +300,12 @@ export default function Inbox() {
             >
               {/* Left: conversation list — hidden on mobile when thread is open */}
               <div className={`${mobileShowThread ? "hidden sm:flex" : "flex"} w-full sm:w-72 flex-shrink-0 border-r border-black/[0.06] flex-col`}>
-                <div className="px-4 py-2.5 border-b border-black/[0.04]">
-                  <p className="text-[11px] text-gray-400 italic">Identities hidden until you match</p>
-                </div>
                 <div className="overflow-y-auto flex-1">
                   {conversations.map((conv) => {
                     const lastMsg = conv.messages[conv.messages.length - 1];
                     const isSelected = conv.key === selectedConvKey;
                     const isMine = lastMsg.sender_id === user?.id;
-                    const match = getMatchForConv(conv);
-                    const isMutualMatch = !!match?.matched_at;
-                    const otherName = isMutualMatch ? (otherProfiles[conv.other_user_id] ?? "A student") : "A student";
+                    const otherName = people[conv.other_user_id]?.name ?? "A student";
 
                     return (
                       <button
@@ -529,20 +316,16 @@ export default function Inbox() {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-0.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {isMutualMatch && (
-                              <span className="w-2 h-2 rounded-full bg-green-400 flex-shrink-0" />
-                            )}
-                            <span className="text-xs font-semibold text-gray-900 truncate">
-                              {conv.listing_address}
-                            </span>
-                          </div>
+                          <span className="text-xs font-semibold text-gray-900 truncate">
+                            {otherName}
+                          </span>
                           <span className="text-[10px] text-gray-400 flex-shrink-0">
                             {formatTimestamp(lastMsg.created_at)}
                           </span>
                         </div>
+                        <p className="text-xs text-gray-700 truncate">{conv.listing_address}</p>
                         <p className="text-xs text-gray-500 truncate">
-                          {isMine ? "You: " : `${otherName}: `}{lastMsg.content}
+                          {isMine ? "You: " : ""}{lastMsg.content}
                         </p>
                       </button>
                     );
@@ -552,14 +335,8 @@ export default function Inbox() {
 
               {/* Right: conversation thread */}
               {selectedConv ? (() => {
-                const match = getMatchForConv(selectedConv);
-                const iAmLister = selectedConv.listing_user_id === user?.id;
-                const renterId = iAmLister ? selectedConv.other_user_id : user?.id;
-                const myInterested = myInterests.has(`${selectedConv.listing_id}__${renterId}`);
-                const isMutualMatch = !!match?.matched_at;
-                const otherName = isMutualMatch
-                  ? (otherProfiles[selectedConv.other_user_id] ?? "A student")
-                  : "A student";
+                const other = people[selectedConv.other_user_id];
+                const otherName = other?.name ?? "A student";
 
                 return (
                   <div className={`${mobileShowThread ? "flex" : "hidden sm:flex"} flex-1 flex-col min-w-0`}>
@@ -575,36 +352,20 @@ export default function Inbox() {
                         </svg>
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-gray-900 truncate">{selectedConv.listing_address}</p>
-                        <p className="text-xs text-gray-400 capitalize mt-0.5">
-                          {selectedConv.listing_type} ·{" "}
-                          {isMutualMatch ? (
-                            <span className="text-green-600 font-medium">{otherName}</span>
-                          ) : (
-                            "A student"
-                          )}
+                        <p className="text-sm font-semibold text-gray-900 truncate">
+                          {otherName}
+                          {other?.school && <span className="font-normal text-gray-500">, verified {other.school} student</span>}
+                        </p>
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">
+                          {selectedConv.listing_address}{selectedConv.listing_type && ` · ${selectedConv.listing_type}`}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-                        {/* Match button */}
-                        <button
-                          onClick={() => handleMatchToggle(selectedConv)}
-                          className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                            isMutualMatch
-                              ? "bg-green-500 text-white shadow-sm"
-                              : myInterested
-                              ? "bg-green-50 text-green-700 border border-green-200"
-                              : "bg-white border border-gray-200 text-gray-500 hover:border-gray-400 hover:text-gray-700"
-                          }`}
-                        >
-                          <span>{isMutualMatch ? "✓" : myInterested ? "♥" : "♡"}</span>
-                          <span className="hidden sm:inline">{isMutualMatch ? "Matched" : myInterested ? "Interested" : "Match"}</span>
-                        </button>
                         <Link
                           href={`/?listing=${selectedConv.listing_id}`}
-                          className="text-xs text-gray-400 hover:text-gray-700 transition-colors hidden sm:inline"
+                          className="text-xs text-gray-500 hover:text-gray-900 transition-colors whitespace-nowrap"
                         >
-                          View →
+                          View listing →
                         </Link>
                       </div>
                     </div>

@@ -1,14 +1,14 @@
 # Nestco — Codebase Guide
 
 ## What this is
-Nestco is a UC Berkeley student sublet marketplace. Students can browse listings with AI-powered search, message listers privately, mutually match to reveal identities, post housing requests, and get notified when new listings match their criteria.
+Nestco is a UC Berkeley student sublet marketplace. Students filter listings by dates, price and distance, message listers privately, post a sublet by pasting an existing post, post housing requests, and get notified when new listings match their criteria.
 
 ## Stack
 - **Next.js 16** (App Router, TypeScript) — pages live in `app/`
 - **Supabase** — Postgres DB + Auth + Realtime + Storage. Client: `@/lib/supabase`. Auth context: `@/contexts/AuthContext`
 - **Tailwind CSS v4** — utility-first, no config file needed
-- **Anthropic Claude API** (`claude-haiku-4-5`) — AI chat in `app/api/chat/route.ts`, match scoring in `app/api/match-requests/route.ts`
-- **Framer Motion** — panel/grid transitions in browse (swipe gestures were removed)
+- **Anthropic Claude API** (`claude-haiku-4-5`) — pasted-post import in `app/api/import-listing/route.ts`, request scoring in `app/api/match-requests/route.ts`
+- **Framer Motion** — request card transitions
 
 ## Deployment
 - Hosted on **Vercel** — auto-deploys on every push to `main`
@@ -21,27 +21,28 @@ Nestco is a UC Berkeley student sublet marketplace. Students can browse listings
 ## Key pages
 | Route | File | Purpose |
 |---|---|---|
-| `/` | `app/page.tsx` → `components/BrowseExperience.tsx` | **The homepage and main page** — listing grid, AI search/chat panel, detail panel. URL stays at root (no `/browse` suffix). `app/page.tsx` just renders `<BrowseExperience />` (the implementation, a client component). Shows profile completion banner if profile is incomplete. Expired listings filtered out. Includes `<OnboardingTooltip>`. Reads `?listing=<id>` to open a detail panel directly. Unauthenticated visitors are sent to `/login` by `RouteGuard`. (Swipe gestures and compare mode were removed.) |
+| `/` | `app/page.tsx` → `components/BrowseExperience.tsx` | **The homepage and main page** — filter bar and listing grid; `?listing=<id>` opens a listing. Filters live in the URL (`from`, `to`, `max`, `type`, `walk`). Logged-out visitors get the filters, a count of matches and an inline login form (`LoginGate`), never listing data. |
 | `/browse` | `app/browse/page.tsx` | Redirect-only alias for `/`. Client-side `router.replace` to `/`, preserving any query string (e.g. `?listing=123`) so old links, bookmarks, and emails keep working. |
-| `/create` | `app/create/page.tsx` | Post a new listing (multi-step form with photo upload) |
-| `/inbox` | `app/inbox/page.tsx` | Two-panel DM interface — conversation list left, thread right. Includes match mechanic. |
+| `/create` | `app/create/page.tsx` | Post a new listing (multi-step form with photo upload). Pasting an existing post pre-fills it. End date is required. |
+| `/inbox` | `app/inbox/page.tsx` | Two-panel DM interface — conversation list left, thread right. Shows first name and school. |
 | `/requests` | `app/requests/page.tsx` | Browse and post housing requests |
 | `/profile` | `app/profile/page.tsx` | Edit profile (name, age, major, year, gender, bio, avatar) |
 | `/my-listings` | `app/my-listings/page.tsx` | Manage your own listings — view, edit (full field + photo CRUD + photo reorder via EditModal), delete. Shows red "Expired" badge when `available_to` < today. |
 | `/saved` | `app/saved/page.tsx` | Saved/bookmarked listings |
 | `/tos` | `app/tos/page.tsx` | Terms of Service page. Contact email: support@nestco.ai |
 | `/about` | `app/about/page.tsx` | About us — public page; "Berkeley students building a free housing resource for students." Linked in the Navbar (logged-in and logged-out). |
-| `/login` | `app/login/page.tsx` | Standalone magic link login page — sends OTP via `signInWithOtp` with `shouldCreateUser: false`. For existing users only (including magic-link-only listers who have no password). |
+| `/login` | `app/login/page.tsx` | Magic link login and signup, using `components/LoginForm.tsx`. `?next=` is where to go afterwards. |
 | `/dev-login` | `app/dev-login/page.tsx` | Dev-only login tool (returns null in production). Shows buttons for each dev email, calls `/api/dev-login` to generate a magic link without sending an email. |
 | `/auth/callback` | `app/auth/callback/page.tsx` | Auth callback — reads `?next=` param (defaults to `/`) and redirects after SIGNED_IN. Uses both `onAuthStateChange` and `getSession()` fallback to fix race condition where SIGNED_IN fires before listener registers. |
 | `/admin`, `/workspace` | `app/admin/page.tsx`, `app/workspace/page.tsx` | Internal-only dashboards. Restricted to admin emails by `RouteGuard`. |
 
 ## Key API routes
-- `app/api/chat/route.ts` — AI chat. Requires a Supabase Bearer token and rate limits to 30 messages/day per user. Takes `messages` plus optional selected listing context. The server fetches listings, saved IDs, and profile context directly from Supabase instead of trusting client-provided copies. Returns `{ content, rankedIds, scores, suggestedListingId }` — a pure search/rank wrapper (no UI actions, no message drafting). AI prompt instructs plain text only — no markdown formatting. The currently viewed listing is explicitly injected into the system prompt as "IMPORTANT: The user is currently viewing..." so the AI can answer follow-up questions about it without asking which listing the user means.
+- `app/api/import-listing/route.ts` — Turns a pasted post into listing fields with Claude structured outputs. Requires Bearer token; 30 per day per user. Returns null for anything the post doesn't say, and never publishes.
+- `app/api/people/route.ts` — First name and school for listing owners, people with open requests, and people you've messaged with. Uses the service role: never add full names, emails or other profile fields.
+- `app/api/listings/count/route.ts` — Public. Returns only the number of current listings matching the filters.
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
 - `app/api/dev-login/route.ts` — Dev-only (returns 404 in production). POST with `{ email }` from hardcoded allowlist (`developer@nestco.edu`, `gavin_wang@berkeley.edu`). Returns a magic link URL without sending an email.
 - `app/api/notify/message/route.ts` — "New message" email via Resend. Takes `recipient_id` and `listing_id`; only emails about messages the caller really sent, once per message (`messages.notified_at`).
-- `app/api/notify/match/route.ts` — "You matched!" email to both sides. Takes `match_id`; caller must be part of the match, sent once per match (`matches.notified_at`).
 - User-written text in emails must go through `escapeHtml()` from `lib/escapeHtml.ts`.
 
 ## Database (Supabase)
@@ -54,8 +55,8 @@ Nestco is a UC Berkeley student sublet marketplace. Students can browse listings
 | `saved_listings` | Owner | Owner |
 | `requests` | Any signed-in user while open; owner always | Owner. Has no email column |
 | `messages` | Sender and recipient | Sender, insert only, if `private.can_message()` allows it |
-| `match_interests` | The person who expressed it | `set_match_interest()` only |
-| `matches` | Lister and renter | `set_match_interest()` only. A row exists only once interest was mutual |
+| `match_interests` (unused) | The person who expressed it | `set_match_interest()` only |
+| `matches` (unused) | Lister and renter | `set_match_interest()` only. A row exists only once interest was mutual |
 | `notifications` | Owner | Server creates; owner can only set `read` |
 | `chat_usage`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
 
@@ -67,7 +68,7 @@ Nestco is a UC Berkeley student sublet marketplace. Students can browse listings
 ## Important patterns & conventions
 
 ### Auth token passing
-The browse page stores a session token in a `useRef` (`sessionTokenRef`) to avoid stale closures. Fetch calls to `/api/chat` and `/api/match-requests` include `Authorization: Bearer <token>` headers. `/api/chat` returns 401 with user-facing copy if the token is missing or invalid.
+API calls send `Authorization: Bearer <token>` with the token from `supabase.auth.getSession()`. Routes return 401 if it is missing or invalid.
 
 ### Listing creation
 Authenticated users post listings via the in-app `/create` multi-step form (photos compressed client-side, then uploaded to `listing-photos/`). The old pre-account waitlist + magic-link "publish your listing" flow was removed at launch.
@@ -75,36 +76,29 @@ Authenticated users post listings via the in-app `/create` multi-step form (phot
 ### Auth callback routing
 `/auth/callback` reads `?next=` query param (defaults to `/`). Uses both `onAuthStateChange` and `getSession()` as fallback in case the SIGNED_IN event fires before the listener is registered. Wrapped in Suspense boundary (required by Next.js for `useSearchParams`).
 
-### Privacy / match model
-- Names are hidden until `matched_at` is set on the `matches` record.
-- In inbox, the other party shows as "A student" until matched. After match, their real name (from `profiles`) is shown.
-- AI prompts and UI copy must not use race, ethnicity, cultural background, religion, national origin, or similar protected traits as housing matching signals.
+### Login gate
+Listings are for logged-in users only. The database enforces it; the UI just explains it. `LoginGate` shows blank card shapes, so never pass it listing data. Login links carry `next` so people land back on their filters or listing; always run it through `safeNextPath()` in `lib/nextPath.ts` so it can't point to another site.
+
+### Names and privacy
+- First name and school show from the start, via `fetchPeople()` in `lib/people.ts`. Someone with no name shows as "A student"; messaging from a listing and posting a listing ask for one.
+- Mutual matching was removed from the app. Its tables, `set_match_interest()` and the profile rule for matched people are still in the database.
+- AI prompts and UI copy must not use race, ethnicity, cultural background, religion, national origin, or similar protected traits.
 - Request cards show your own email from your session; other people's emails never reach the browser.
 
-### Match mechanic (inbox)
-- Both listers and renters see a "Match" button per conversation.
-- Clicking calls the `set_match_interest(listing, renter, interested)` database function. It records only the caller's side, decides whether interest is mutual, sets or clears `matched_at`, and returns the match row if there is one.
-- When `matched_at` is set, a `MatchModal` appears (clean white card, green checkmark, name reveal).
-- Other party's interest is hidden until match is mutual — you can't see if they're interested until you're both interested.
+### Filters
+`lib/listingFilters.ts` is used by both the browse page and the public count, so the two always agree. Listings with no end date match any move-out date. Listings with no walking time are hidden when a walk filter is set. Show date-only values with `formatDay()`; `new Date("YYYY-MM-DD")` shows a day early in the US.
 
 ### Listing types
 Internal values: `"Private Room"`, `"Shared Room"`, `"Entire Studio"`, `"Entire 1BR"`, `"Entire 2BR"`. Use `formatType()` in `components/BrowseExperience.tsx` for display labels.
 
-### AI chat response format
-The chat API is a pure search/rank wrapper — it returns raw JSON (not markdown). Claude (`claude-haiku-4-5`) returns:
-```json
-{ "content": "...", "rankedIds": [], "scores": {}, "suggestedListingId": null }
-```
-`rankedIds`/`scores` reorder and score the listing grid; `suggestedListingId` optionally highlights one listing. The route strips markdown code blocks if Claude wraps the JSON anyway. The AI prompt instructs plain text only (no `**bold**`, no `-` bullets). The AI does NOT drive UI actions or draft messages — that protocol was removed.
-
 ### AI rate limiting
-Supabase-backed via `chat_usage` table + `increment_chat_usage` SECURITY DEFINER RPC. Resets daily. Limit: 30 messages/day per user. Returns 429 with a friendly message if exceeded. (Previously in-memory Map — reset on Vercel cold starts.)
+Supabase-backed via `chat_usage` table + `increment_chat_usage` SECURITY DEFINER RPC. Resets daily. Limit: 30 post imports/day per user. Returns 429 with a friendly message if exceeded.
 
 ### Onboarding & tutorial components
-- `components/OnboardingTooltip.tsx` — 4-step walkthrough shown on first browse visit. localStorage key: `nestco_onboarding_v2`. Steps: AI search → Browse & message → Save & match → Post a request. Backdrop blur overlay, step dots, Next/Skip buttons.
+- `components/OnboardingTooltip.tsx` — 4-step walkthrough shown on first browse visit. localStorage key: `nestco_onboarding_v2`. Steps: Dates → Browse & message → Save → Post a request. Backdrop blur overlay, step dots, Next/Skip buttons.
 
 ### Listing expiry
-Browse page and AI chat both filter out expired listings using `.or('available_to.is.null,available_to.gte.TODAY')`. My-listings page shows a red "Expired" badge when `available_to` < today.
+The browse page and count route filter out expired listings using `.or('available_to.is.null,available_to.gte.TODAY')`, with today from `berkeleyToday()`. My-listings page shows a red "Expired" badge when `available_to` < today.
 
 ### Photo reordering
 The EditModal in `/my-listings` supports ←/→ buttons on photo thumbnails to reorder photos. First photo is labelled "Cover". Reorder swaps adjacent elements in both the `photos[]` URL array and `photoPreviews[]` display array.
@@ -113,16 +107,16 @@ The EditModal in `/my-listings` supports ←/→ buttons on photo thumbnails to 
 Photos are compressed client-side before upload to handle large files (e.g. HEIC from iPhones, high-res camera shots) that would exceed Vercel's 4.5MB request limit. `lib/imageUtils.ts` `toJpegBlob()` resizes to max 1920px wide, 80% JPEG quality using canvas. Used in the `/create` form and the `/my-listings` edit modal. (The server-side `sharp` pass was removed with the waitlist route; `sharp` remains a dependency but is no longer used at runtime.)
 
 ### Photo lightbox
-Clicking a photo in the detail panel opens a fullscreen lightbox overlay (`fixed inset-0 z-[9999]`). Arrow navigation, dot indicators, close via X button, click outside, or Escape key. Implemented directly inside the `DetailPanel` component in `components/BrowseExperience.tsx` using local `lightboxOpen` state.
+Clicking a photo in the detail panel opens a fullscreen lightbox overlay (`fixed inset-0 z-[9999]`). Arrow navigation, dot indicators, close via X button, click outside, or Escape key. Implemented directly inside the `ListingDetail` component in `components/BrowseExperience.tsx` using local `lightboxOpen` state.
 
 ### Message sending flow
-1. User clicks "Message the lister" on a listing detail panel → opens `MessageModal`
+1. User clicks "Message <name>" on a listing detail panel → opens `MessageModal`
 2. User writes their own message and sends → inserts into `messages` with `recipient_id = listing.user_id`
 3. A fire-and-forget email notification is sent to the lister via `/api/notify/message`
 (AI-drafted intro messages were removed — users write their own.)
 
 ### Inbox conversation threading
-Conversations are grouped by `${listing_id}__${other_user_id}` from the current user's perspective. Each `Conversation` object includes `listing_user_id` to determine who is lister vs renter for the match mechanic.
+Conversations are grouped by `${listing_id}__${other_user_id}` from the current user's perspective. Each `Conversation` object includes `listing_user_id` to determine who is lister vs renter.
 
 ### Supabase storage
 - Avatars bucket: `avatars/` — use public URLs (cache-busted with `?t=` timestamp)
@@ -136,9 +130,9 @@ The `/api/match-requests` endpoint verifies the Bearer token, fetches the listin
 - The app is launched: any authenticated user can access Browse (`/`), Requests, My listings, Saved, Inbox, and Profile — all shown in `Navbar.tsx` (desktop + mobile). The logo and the "Browse" link point to `/`.
 - **Canonical browse URL is `/`** (the root), not `/browse`. All internal navigation uses `/` and `/?listing=<id>`; `/browse` only exists as a redirect. When updating links, point to `/`, not `/browse`.
 - `RouteGuard.tsx`:
-  - `PUBLIC_PATHS` (no login): `/login`, `/dev-login`, `/tos`, `/about`, `/auth/callback`.
+  - `PUBLIC_PATHS` (no login): `/` (no listings shown), `/login`, `/dev-login`, `/tos`, `/about`, `/auth/callback`.
   - `ADMIN_PATHS` (admin emails only, via `isAdminEmail`): `/admin`, `/workspace`. Non-admins are bounced to `/`.
-  - Everything else requires authentication; unauthenticated visitors are redirected to `/login`.
+  - Everything else requires authentication; unauthenticated visitors are redirected to `/login?next=<page>`.
 - Unauthenticated users see a "Log in" link (href="/login") in the Navbar (desktop + mobile).
 - `AuthModal` (password-based) still exists and is rendered by `Navbar`, but has no trigger. The primary login path for all users is `/login` (magic link).
 

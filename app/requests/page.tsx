@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
+import { fetchPeople, type Person } from "@/lib/people";
 
 type MyListing = { id: number; title: string | null; address: string };
 
@@ -54,12 +55,14 @@ function RequestCard({
   req,
   isOwner,
   ownerEmail,
+  person,
   onRemove,
   onMessage,
 }: {
   req: Request;
   isOwner: boolean;
   ownerEmail?: string;
+  person?: Person;
   onRemove: (id: number) => Promise<void>;
   onMessage?: () => void;
 }) {
@@ -83,7 +86,14 @@ function RequestCard({
       {/* Header row */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <p className="text-xs text-gray-400 mb-1">{relativeTime(req.created_at)}</p>
+          <p className="text-xs text-gray-400 mb-1">
+            {!isOwner && person?.name && (
+              <span className="text-gray-700">
+                <span className="font-semibold">{person.name}</span>{person.school && `, verified ${person.school} student`}{" · "}
+              </span>
+            )}
+            {relativeTime(req.created_at)}
+          </p>
           <p className="text-sm text-gray-900 leading-relaxed">{req.description}</p>
         </div>
         {isOwner && (
@@ -553,6 +563,7 @@ export default function RequestsPage() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [myListings, setMyListings] = useState<MyListing[]>([]);
+  const [people, setPeople] = useState<Record<string, Person>>({});
   const [messageTarget, setMessageTarget] = useState<string | null>(null);
 
   const fetchRequests = async () => {
@@ -572,6 +583,11 @@ export default function RequestsPage() {
   useEffect(() => {
     fetchRequests();
   }, []);
+
+  const ownerIds = [...new Set(requests.map((r) => r.user_id))].sort().join(",");
+  useEffect(() => {
+    if (user?.id && ownerIds) fetchPeople(ownerIds.split(",")).then(setPeople);
+  }, [user?.id, ownerIds]);
 
   useEffect(() => {
     if (!user) return;
@@ -671,6 +687,7 @@ export default function RequestsPage() {
                   req={req}
                   isOwner={user?.id === req.user_id}
                   ownerEmail={user?.email}
+                  person={people[req.user_id]}
                   onRemove={handleRemove}
                   onMessage={user && user.id !== req.user_id ? () => setMessageTarget(req.user_id) : undefined}
                 />

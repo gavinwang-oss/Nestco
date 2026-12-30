@@ -14,8 +14,8 @@ const STEPS = [
         <circle cx="16.5" cy="14" r="1" fill="#111"/>
       </svg>
     ),
-    title: "Tell the AI what you need",
-    body: "Type anything — budget, location, roommate preferences. The AI reads your message and ranks every listing by how well it matches.",
+    title: "Find your dates",
+    body: "Set your move-in and move-out dates, then narrow by price, room type or walk to campus.",
   },
   {
     icon: (
@@ -35,8 +35,8 @@ const STEPS = [
         <path d="M9 22l1.5 3M19 22l-1.5 3" stroke="#111" strokeWidth="1.5" strokeLinecap="round"/>
       </svg>
     ),
-    title: "Save listings & match",
-    body: "Bookmark listings as you browse. When both you and a lister are interested, you mutually match — identities are revealed and you can coordinate directly.",
+    title: "Save your favorites",
+    body: "Bookmark sublets as you browse and come back to them in Saved.",
   },
   {
     icon: (

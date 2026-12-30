@@ -1,21 +1,23 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { berkeleyToday, matchesFilters, parseFilters } from "@/lib/listingFilters";
 
-// Public: returns the number of active listings so the logged-out landing page
-// can prompt visitors to sign up ("view N+ listings"). Exposes only a count.
-export async function GET() {
+// Public: how many current listings match the given filters. This is the only listing
+// information logged-out visitors can get, so it must never return more than a number.
+export async function GET(req: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) {
-    return NextResponse.json({ count: 0 });
+    return NextResponse.json({ error: "Unavailable." }, { status: 503 });
   }
 
   const supabase = createClient(supabaseUrl, serviceKey);
-  const today = new Date().toISOString().slice(0, 10);
-  const { count } = await supabase
+  const { data, error } = await supabase
     .from("listings")
-    .select("id", { count: "exact", head: true })
-    .or(`available_to.is.null,available_to.gte.${today}`);
+    .select("type, price, available_from, available_to, dwinelle_distance")
+    .or(`available_to.is.null,available_to.gte.${berkeleyToday()}`);
+  if (error) return NextResponse.json({ error: "Unavailable." }, { status: 503 });
 
-  return NextResponse.json({ count: count ?? 0 });
+  const filters = parseFilters(req.nextUrl.searchParams);
+  return NextResponse.json({ count: data.filter((l) => matchesFilters(l, filters)).length });
 }

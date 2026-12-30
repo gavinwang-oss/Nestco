@@ -70,7 +70,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-base font-semibold text-gray-900 mb-2">7. AI Features</h2>
             <p>
-              Nestco uses artificial intelligence to help match users with listings and to draft introductory messages. AI-generated content is provided as a convenience and may not always be accurate. You are responsible for reviewing and approving any AI-drafted messages before they are sent. Nestco is not liable for the content of AI-generated suggestions.
+              Nestco uses artificial intelligence to help match housing requests with listings and to fill in listing details from text you paste. AI-generated content is provided as a convenience and may not always be accurate. You are responsible for reviewing listing details before you publish them. Nestco is not liable for the content of AI-generated suggestions.
             </p>
           </section>
 
@@ -104,7 +104,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-base font-semibold text-gray-900 mb-2">11. Privacy</h2>
             <p>
-              Your profile information (name, age, major, year, gender, and optionally race/ethnicity) is shared with other users as part of the Platform&apos;s functionality. Your name is only revealed to another user after a mutual match. By using the Platform, you consent to this limited sharing of your information. We do not sell your data to third parties.
+              Your first name and the domain of your school email are shown to other logged-in users when you post a listing or housing request, and to anyone you exchange messages with. Your email address is not shown to other users. By using the Platform, you consent to this limited sharing of your information. We do not sell your data to third parties.
             </p>
           </section>
 

@@ -121,7 +121,7 @@ export default function ProfilePage() {
       <div className="max-w-lg mx-auto w-full px-4 py-6 sm:py-10">
         <div className="mb-6 sm:mb-8">
           <h1 className="text-xl sm:text-2xl font-bold text-gray-950 tracking-tight">Your profile</h1>
-          <p className="text-sm text-gray-400 mt-1">Your name is only revealed to listers after you match.</p>
+          <p className="text-sm text-gray-400 mt-1">Other students see your first name and school, never your email.</p>
         </div>
 
         <div className="bg-white rounded-2xl border border-black/[0.06] shadow-sm p-5 sm:p-7">
@@ -231,7 +231,7 @@ export default function ProfilePage() {
         </div>
 
         <p className="text-xs text-gray-400 mt-5 text-center leading-relaxed">
-          Your profile info can help draft introductions, but your name stays hidden until you match.
+          Your first name appears on your listings, requests and messages.
         </p>
       </div>
     </div>

@@ -3,13 +3,14 @@
 import { useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { safeNextPath } from "@/lib/nextPath";
 
 function AuthCallbackInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    const next = searchParams.get("next") ?? "/";
+    const next = safeNextPath(searchParams.get("next"));
     const code = searchParams.get("code");
 
     // Handle PKCE code exchange flow

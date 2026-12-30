@@ -46,6 +46,10 @@ export async function POST(req: NextRequest) {
     const { data: listing } = await serviceClient
       .from("listings").select("title, address").eq("id", listing_id).single();
 
+    const { data: senderProfile } = await serviceClient
+      .from("profiles").select("name").eq("user_id", user.id).maybeSingle();
+    const senderName = escapeHtml(senderProfile?.name?.trim().split(/\s+/)[0] || "Someone");
+
     // Look up recipient email
     const { data: { user: recipient } } = await serviceClient.auth.admin.getUserById(recipient_id);
     if (!recipient?.email) return NextResponse.json({ ok: true }, { status: 200 });
@@ -76,7 +80,7 @@ export async function POST(req: NextRequest) {
 
             <h1 style="font-size: 22px; font-weight: 700; color: #0f0f0f; margin: 0 0 8px;">New message</h1>
             <p style="font-size: 15px; color: #555; margin: 0 0 28px; line-height: 1.5;">
-              Someone sent you a message about <strong>${listingLabel}</strong>.
+              ${senderName} sent you a message about <strong>${listingLabel}</strong>.
             </p>
 
             <a href="${appUrl}/inbox" style="display: inline-block; background: #000; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 100px;">
@@ -84,7 +88,7 @@ export async function POST(req: NextRequest) {
             </a>
 
             <p style="font-size: 12px; color: #aaa; margin-top: 40px; line-height: 1.6;">
-              You're receiving this because you have a listing on Nestco.<br>
+              You're receiving this because someone messaged you on Nestco.<br>
               <a href="${appUrl}" style="color: #aaa;">nestco.ai</a>
             </p>
           </div>

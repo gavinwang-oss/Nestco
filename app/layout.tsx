@@ -5,7 +5,7 @@ import RouteGuard from "@/components/RouteGuard";
 
 export const metadata: Metadata = {
   title: "Nestco — Student Subletting at UC Berkeley",
-  description: "Find or list student sublets at UC Berkeley. Verified by .edu email, powered by AI search.",
+  description: "Find or list student sublets at UC Berkeley. Filter by dates, price and distance. Verified by .edu email.",
 };
 
 export default function RootLayout({

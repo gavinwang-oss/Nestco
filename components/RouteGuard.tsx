@@ -4,9 +4,10 @@ import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { isAdminEmail } from "@/lib/admin";
+import { loginPath } from "@/lib/nextPath";
 
 // Anyone can visit these (no login required). "/" is the browse landing — logged-out
-// visitors see the search page but are prompted to sign up before they can view listings.
+// visitors see filters and a count, and must log in to see any listing.
 const PUBLIC_PATHS = ["/", "/login", "/dev-login", "/tos", "/about", "/auth/callback"];
 
 // Internal-only routes — restricted to admin emails
@@ -28,7 +29,7 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
     if (loading) return;
     if (isPublic) return;
     if (!user) {
-      router.replace("/login");
+      router.replace(loginPath(pathname + window.location.search));
       return;
     }
     // Authenticated but not admin → keep out of admin routes
