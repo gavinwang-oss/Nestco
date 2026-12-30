@@ -73,6 +73,9 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 ### Auth token passing
 API calls send `Authorization: Bearer <token>` with the token from `supabase.auth.getSession()`. Routes return 401 if it is missing or invalid.
 
+### Login state in the browser
+`AuthContext` reads the saved login with `getSession()`, never `getUser()`, which makes every page wait on the network. If an expired login can't be renewed because the connection failed, it keeps retrying rather than treating the person as logged out. `RouteGuard` shows `LoadingScreen` meanwhile, with a Reload button after 8 seconds. This only controls what is displayed; API routes must still verify the token with `getUser(token)`.
+
 ### Listing creation
 Authenticated users post listings via the in-app `/create` multi-step form (photos compressed client-side, then uploaded to `listing-photos/`). The old pre-account waitlist + magic-link "publish your listing" flow was removed at launch.
 

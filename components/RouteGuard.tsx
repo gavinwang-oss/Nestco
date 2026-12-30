@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import LoadingScreen from "@/components/LoadingScreen";
 import { useAuth } from "@/contexts/AuthContext";
 import { isAdminEmail } from "@/lib/admin";
 import { loginPath } from "@/lib/nextPath";
@@ -39,8 +40,8 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
   // Public routes — always render immediately
   if (isPublic) return <>{children}</>;
 
-  // While auth is still loading, show nothing to avoid flashing protected content
-  if (loading) return null;
+  // Never show protected content until we know who this is
+  if (loading) return <LoadingScreen />;
 
   // Not logged in — protected content stays hidden until redirect lands
   if (!user) return null;
