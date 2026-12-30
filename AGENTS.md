@@ -43,6 +43,7 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
 - `app/api/dev-login/route.ts` — Dev-only (returns 404 in production). POST with `{ email }` from hardcoded allowlist (`developer@nestco.edu`, `gavin_wang@berkeley.edu`). Returns a magic link URL without sending an email.
 - `app/api/notify/message/route.ts` — "New message" email via Resend. Takes `recipient_id` and `listing_id`; only emails about messages the caller really sent, once per message (`messages.notified_at`).
+- `app/api/reports/route.ts` — Saves a report (listing, request or conversation), with a snapshot of what was reported, and emails support@nestco.ai. 10 per day per user. Admins review at `/admin?tab=reports` through `app/api/admin/reports/route.ts`.
 - User-written text in emails must go through `escapeHtml()` from `lib/escapeHtml.ts`.
 
 ## Database (Supabase)
@@ -51,17 +52,19 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 | Table | Who can read | Who can write |
 |---|---|---|
 | `profiles` | Yourself, and people you are currently matched with | Yourself. Row is created at signup |
-| `listings` | Any signed-in user | Owner |
+| `listings` | Any signed-in user, except across a block | Owner |
 | `saved_listings` | Owner | Owner |
 | `requests` | Any signed-in user while open; owner always | Owner. Has no email column |
 | `messages` | Sender and recipient | Sender, insert only, if `private.can_message()` allows it |
 | `match_interests` (unused) | The person who expressed it | `set_match_interest()` only |
 | `matches` (unused) | Lister and renter | `set_match_interest()` only. A row exists only once interest was mutual |
 | `notifications` | Owner | Server creates; owner can only set `read` |
-| `chat_usage`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
+| `blocks` | The blocker | The blocker. Never tell someone they were blocked |
+| `chat_usage`, `daily_usage`, `reports`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
 
 - **Never add emails to a table users can read.** Look them up in the API route with `auth.admin.getUserById`.
 - **Who can message:** a renter can message a listing's owner. An owner can message someone with an open request, or continue an existing conversation about that listing.
+- **Blocks** work both ways and are enforced by row policies: no messages, and neither sees the other's listings or requests. Service-role routes must filter with `blockedUserIds()` in `lib/matchLimits.ts`.
 - **Signup** is limited to `.edu` addresses (any school) by a trigger on `auth.users`. Existing accounts are unaffected.
 - **`legacy` schema:** untouched copies of the tables from before the December 2026 rebuild. Contains personal data; drop it once the new tables are confirmed good.
 
@@ -104,7 +107,7 @@ The browse page and count route filter out expired listings using `.or('availabl
 The EditModal in `/my-listings` supports ←/→ buttons on photo thumbnails to reorder photos. First photo is labelled "Cover". Reorder swaps adjacent elements in both the `photos[]` URL array and `photoPreviews[]` display array.
 
 ### Photo compression
-Photos are compressed client-side before upload to handle large files (e.g. HEIC from iPhones, high-res camera shots) that would exceed Vercel's 4.5MB request limit. `lib/imageUtils.ts` `toJpegBlob()` resizes to max 1920px wide, 80% JPEG quality using canvas. Used in the `/create` form and the `/my-listings` edit modal. (The server-side `sharp` pass was removed with the waitlist route; `sharp` remains a dependency but is no longer used at runtime.)
+Photos are compressed client-side before upload to handle large files (e.g. HEIC from iPhones, high-res camera shots) that would exceed Vercel's 4.5MB request limit. `lib/imageUtils.ts` `toJpegBlob()` resizes to max 1920px wide, 80% JPEG quality using canvas. Used in the `/create` form and the `/my-listings` edit modal.
 
 ### Photo lightbox
 Clicking a photo in the detail panel opens a fullscreen lightbox overlay (`fixed inset-0 z-[9999]`). Arrow navigation, dot indicators, close via X button, click outside, or Escape key. Implemented directly inside the `ListingDetail` component in `components/BrowseExperience.tsx` using local `lightboxOpen` state.
@@ -124,7 +127,7 @@ Conversations are grouped by `${listing_id}__${other_user_id}` from the current 
 - Uploads must go in a folder named after the user's id, or storage rejects them.
 
 ### match-requests security
-The `/api/match-requests` endpoint verifies the Bearer token, fetches the listing, and checks `listing.user_id === user.id` before proceeding. Returns 401/403 otherwise.
+The `/api/match-requests` endpoint verifies the Bearer token, fetches the listing, and checks `listing.user_id === user.id` before proceeding. Returns 401/403 otherwise. Both matching routes share 5 scans per user per day and score at most 50 candidates (`lib/matchLimits.ts`); over the limit they return 429 and the listing or request still gets posted.
 
 ## Navbar / access model
 - The app is launched: any authenticated user can access Browse (`/`), Requests, My listings, Saved, Inbox, and Profile — all shown in `Navbar.tsx` (desktop + mobile). The logo and the "Browse" link point to `/`.
@@ -138,5 +141,22 @@ The `/api/match-requests` endpoint verifies the Bearer token, fetches the listin
 
 ## Things NOT yet built
 - Referral/ambassador tracking links
-- Rate limiting on AI match scoring (`/api/match-requests`, `/api/match-listings`)
 - Dropping the unused `Waitlist` / `pending_listings` tables (`/admin` still counts them)
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

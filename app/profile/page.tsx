@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import BlockedPeople from "@/components/BlockedPeople";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -229,6 +230,8 @@ export default function ProfilePage() {
             <p className="text-center text-xs text-green-600 mt-2">Profile saved successfully.</p>
           )}
         </div>
+
+        <BlockedPeople />
 
         <p className="text-xs text-gray-400 mt-5 text-center leading-relaxed">
           Your first name appears on your listings, requests and messages.

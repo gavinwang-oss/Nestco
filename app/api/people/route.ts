@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Returns first name and school for people the caller may see: anyone who has posted a
-// listing or an open request, and anyone they share a conversation with. Uses the service
+// listing or an open request, anyone they share a conversation with, and anyone they blocked. Uses the service
 // role, so full names, emails and other profile fields must never be added to the response.
 export async function POST(req: NextRequest) {
   try {
@@ -27,17 +27,19 @@ export async function POST(req: NextRequest) {
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
 
-    const [listers, requesters, received, sent] = await Promise.all([
+    const [listers, requesters, received, sent, blocked] = await Promise.all([
       admin.from("listings").select("user_id").in("user_id", ids),
       admin.from("requests").select("user_id").in("user_id", ids).eq("is_active", true).gt("expires_at", new Date().toISOString()),
       admin.from("messages").select("sender_id").eq("recipient_id", user.id).in("sender_id", ids),
       admin.from("messages").select("recipient_id").eq("sender_id", user.id).in("recipient_id", ids),
+      admin.from("blocks").select("blocked_id").eq("blocker_id", user.id).in("blocked_id", ids),
     ]);
     const visible = new Set<string>([
       ...(listers.data ?? []).map((r) => r.user_id),
       ...(requesters.data ?? []).map((r) => r.user_id),
       ...(received.data ?? []).map((r) => r.sender_id),
       ...(sent.data ?? []).map((r) => r.recipient_id),
+      ...(blocked.data ?? []).map((r) => r.blocked_id),
     ]);
     const allowed = ids.filter((id) => visible.has(id));
 

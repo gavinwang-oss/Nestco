@@ -171,20 +171,28 @@ function EditModal({ listing, onClose, onSave }: {
   const [photos, setPhotos] = useState<string[]>(listing.photos ?? []);
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const handlePhotoUpload = async (files: FileList | null) => {
     if (!user || !files || files.length === 0) return;
     setUploadingPhoto(true);
+    setPhotoError("");
     const newUrls: string[] = [];
     const { toJpegBlob } = await import("@/lib/imageUtils");
     for (const file of Array.from(files).slice(0, 6 - photos.length)) {
       const path = `${user.id}/${crypto.randomUUID()}.jpg`;
-      const jpeg = await toJpegBlob(file);
+      const jpeg = await toJpegBlob(file).catch(() => null);
+      if (!jpeg) {
+        setPhotoError(`Your browser can't open ${file.name}. Choose a JPEG or PNG instead.`);
+        continue;
+      }
       const { error } = await supabase.storage.from("listing-photos").upload(path, jpeg, { contentType: "image/jpeg", upsert: false });
       if (!error) {
         const { data } = supabase.storage.from("listing-photos").getPublicUrl(path);
         newUrls.push(data.publicUrl);
+      } else {
+        setPhotoError(`${file.name} couldn't be uploaded. Please try again.`);
       }
     }
     setPhotos((prev) => [...prev, ...newUrls]);
@@ -273,6 +281,7 @@ function EditModal({ listing, onClose, onSave }: {
                 <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => handlePhotoUpload(e.target.files)} />
               </label>
             )}
+            {photoError && <p role="alert" className="text-xs text-red-500 mt-2">{photoError}</p>}
           </div>
 
           {/* Title */}

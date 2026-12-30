@@ -7,6 +7,7 @@ import Navbar from "@/components/Navbar";
 import OnboardingTooltip from "@/components/OnboardingTooltip";
 import ListingFilterBar from "@/components/ListingFilterBar";
 import LoginForm from "@/components/LoginForm";
+import SafetyActions from "@/components/SafetyActions";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 import { fetchPeople, needsName, saveName, type Person } from "@/lib/people";
@@ -268,6 +269,7 @@ function ListingDetail({
   onNavigate,
   onToggleSave,
   onMessage,
+  onBlocked,
 }: {
   listing: Listing;
   lister?: Person;
@@ -280,6 +282,7 @@ function ListingDetail({
   onNavigate: (dir: "next" | "prev") => void;
   onToggleSave: (l: Listing) => void;
   onMessage: () => void;
+  onBlocked: () => void;
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   useEffect(() => {
@@ -490,6 +493,11 @@ function ListingDetail({
             </button>
           </div>
           )}
+          {!isOwn && (
+            <div className="mt-4 text-center">
+              <SafetyActions userId={listing.user_id} name={lister?.name ?? null} kind="listing" targetId={listing.id} onBlocked={onBlocked} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -599,10 +607,15 @@ function BrowseContent() {
 
   const listingId = searchParams.get("listing");
   const selectedListing = listings?.find((l) => String(l.id) === listingId) ?? null;
-  const visibleListings = (listings ?? []).filter((l) => matchesFilters(l, filters));
+  // Set by "Browse matches" after posting a request
+  const matchIds = (searchParams.get("listings") ?? "").split(",").filter((id) => /^\d+$/.test(id));
+  const visibleListings = (listings ?? []).filter(
+    (l) => matchesFilters(l, filters) && (matchIds.length === 0 || matchIds.includes(String(l.id)))
+  );
 
   const browsePath = (listing?: string | number | null) => {
     const params = filtersToParams(filters);
+    if (matchIds.length) params.set("listings", matchIds.join(","));
     if (listing) params.set("listing", String(listing));
     const query = params.toString();
     return query ? `/?${query}` : "/";
@@ -611,7 +624,9 @@ function BrowseContent() {
   // Keep filters in the URL so they survive logging in, refreshing and sharing a link
   const changeFilters = (next: ListingFilters) => {
     setFilters(next);
-    const query = filtersToParams(next).toString();
+    const params = filtersToParams(next);
+    if (matchIds.length) params.set("listings", matchIds.join(","));
+    const query = params.toString();
     window.history.replaceState(null, "", query ? `/?${query}` : "/");
   };
 
@@ -720,6 +735,10 @@ function BrowseContent() {
             onNavigate={navigateToListing}
             onToggleSave={toggleSave}
             onMessage={() => setShowMessageModal(true)}
+            onBlocked={() => {
+              setListings((prev) => prev?.filter((l) => l.user_id !== selectedListing.user_id) ?? null);
+              router.replace(browsePath(), { scroll: false });
+            }}
           />
         ) : (
           <>
@@ -775,7 +794,10 @@ function BrowseContent() {
                     )}
                     <p aria-live="polite" className="text-sm text-gray-500 mb-4">
                       <span className="font-semibold text-gray-900">{visibleListings.length} sublet{visibleListings.length !== 1 ? "s" : ""}</span>
-                      {hasFilters(filters) ? ` match${visibleListings.length === 1 ? "es" : ""} your search` : " available"}
+                      {matchIds.length || hasFilters(filters) ? ` match${visibleListings.length === 1 ? "es" : ""} your ${matchIds.length ? "request" : "search"}` : " available"}
+                      {matchIds.length > 0 && (
+                        <Link href={`/?${filtersToParams(filters)}`} className="ml-3 font-semibold text-gray-900 hover:underline">Show all sublets</Link>
+                      )}
                     </p>
                     {visibleListings.length === 0 ? (
                       <div className="text-center py-16 text-sm text-gray-500">

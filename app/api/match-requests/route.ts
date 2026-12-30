@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
 import { escapeHtml } from "@/lib/escapeHtml";
+import { blockedUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -67,17 +68,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const { data: requests, error: requestsError } = await supabase
+    if (!(await claimMatchScan(supabase, user.id))) {
+      return NextResponse.json({ error: "Daily matching limit reached" }, { status: 429 });
+    }
+    const blocked = await blockedUserIds(supabase, user.id);
+
+    const { data: openRequests, error: requestsError } = await supabase
       .from("requests")
       .select("*")
       .eq("is_active", true)
-      .gt("expires_at", new Date().toISOString());
+      .gt("expires_at", new Date().toISOString())
+      .neq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(MAX_CANDIDATES);
 
     if (requestsError) {
       return NextResponse.json({ error: "Failed to fetch requests" }, { status: 500 });
     }
 
-    if (!requests || requests.length === 0) {
+    const requests = (openRequests ?? []).filter((r) => !blocked.has(r.user_id));
+    if (requests.length === 0) {
       return NextResponse.json({ matched: 0 });
     }
 

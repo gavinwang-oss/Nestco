@@ -104,7 +104,7 @@ export default function TermsOfServicePage() {
           <section>
             <h2 className="text-base font-semibold text-gray-900 mb-2">11. Privacy</h2>
             <p>
-              Your first name and the domain of your school email are shown to other logged-in users when you post a listing or housing request, and to anyone you exchange messages with. Your email address is not shown to other users. By using the Platform, you consent to this limited sharing of your information. We do not sell your data to third parties.
+              Your first name and the domain of your school email are shown to other logged-in users when you post a listing or housing request, and to anyone you exchange messages with. Your email address is not shown to other users. If you or someone you message with reports a conversation, Nestco staff can read its recent messages to review the report. By using the Platform, you consent to this limited sharing of your information. We do not sell your data to third parties.
             </p>
           </section>
 

@@ -234,7 +234,12 @@ export default function Create() {
     const photoUrls: string[] = [];
     for (const photo of form.photos) {
       const path = `${user.id}/${Date.now()}-${crypto.randomUUID()}.jpg`;
-      const jpeg = await toJpegBlob(photo);
+      const jpeg = await toJpegBlob(photo).catch(() => null);
+      if (!jpeg) {
+        setErrors([`Your browser can't open ${photo.name}. Choose a JPEG or PNG instead.`]);
+        setSubmitting(false);
+        return;
+      }
       const { error: uploadError } = await supabase.storage
         .from("listing-photos")
         .upload(path, jpeg, { contentType: "image/jpeg" });

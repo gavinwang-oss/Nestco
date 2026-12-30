@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/lib/supabase";
 import Navbar from "@/components/Navbar";
+import AdminReports from "@/components/AdminReports";
+import type { AdminReport } from "@/lib/reports";
 import Link from "next/link";
 import {
   AreaChart,
@@ -61,7 +63,7 @@ type Listing = {
   utilities_included: boolean;
 };
 
-type Tab = "overview" | "listings";
+type Tab = "overview" | "listings" | "reports";
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -350,6 +352,11 @@ export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [deleting, setDeleting] = useState<number | null>(null);
 
+  // The report email links here
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "reports") setTab("reports");
+  }, []);
+
   const shouldFetch = !authLoading && !!user;
 
   const { data: statsData, isLoading: statsLoading } = useSWR(
@@ -363,6 +370,23 @@ export default function AdminPage() {
     authedFetch,
     { revalidateOnFocus: false, dedupingInterval: 30000 }
   );
+
+  const { data: reportsData, error: reportsError, mutate: mutateReports } = useSWR(
+    shouldFetch ? "/api/admin/reports" : null,
+    authedFetch
+  );
+  const reports: AdminReport[] = reportsData?.reports ?? [];
+  const openReports = reports.filter((r) => r.status === "open").length;
+
+  const setReportStatus = async (id: number, status: AdminReport["status"]) => {
+    const res = await fetch("/api/admin/reports", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status }),
+    });
+    if (!res.ok) alert("Couldn't update that report. Please try again.");
+    await mutateReports();
+  };
 
   const counts = statsData?.counts ?? null;
   const timeSeries = statsData?.timeSeries ?? null;
@@ -395,6 +419,7 @@ export default function AdminPage() {
   const tabs: { key: Tab; label: string }[] = [
     { key: "overview", label: "Overview" },
     { key: "listings", label: "Listings" },
+    { key: "reports", label: openReports ? `Reports (${openReports})` : "Reports" },
   ];
 
   return (
@@ -411,6 +436,7 @@ export default function AdminPage() {
           <button
             onClick={() => {
               mutateListings();
+              mutateReports();
             }}
             className="text-xs font-medium text-gray-500 hover:text-gray-900 px-3 py-1.5 border border-gray-200 rounded-lg hover:border-gray-300 transition-colors"
           >
@@ -467,6 +493,17 @@ export default function AdminPage() {
             onDelete={handleDelete}
             deleting={deleting}
           />
+        ) : tab === "reports" ? (
+          reportsError ? (
+            <p className="text-sm text-red-500">Couldn&apos;t load reports. Refresh to try again.</p>
+          ) : (
+            <AdminReports
+              reports={reports}
+              liveListingIds={new Set(listings.map((l) => l.id))}
+              onSetStatus={setReportStatus}
+              onRemoveListing={handleDelete}
+            />
+          )
         ) : null}
       </div>
     </div>

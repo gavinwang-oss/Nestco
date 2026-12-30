@@ -8,6 +8,7 @@ import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 import { fetchPeople, type Person } from "@/lib/people";
+import SafetyActions from "@/components/SafetyActions";
 
 type MyListing = { id: number; title: string | null; address: string };
 
@@ -58,6 +59,7 @@ function RequestCard({
   person,
   onRemove,
   onMessage,
+  onBlocked,
 }: {
   req: Request;
   isOwner: boolean;
@@ -65,6 +67,7 @@ function RequestCard({
   person?: Person;
   onRemove: (id: number) => Promise<void>;
   onMessage?: () => void;
+  onBlocked: () => void;
 }) {
   const [removing, setRemoving] = useState(false);
 
@@ -161,12 +164,15 @@ function RequestCard({
             {ownerEmail}
           </p>
         ) : onMessage && (
-          <button
-            onClick={onMessage}
-            className="px-3 py-1.5 text-xs font-medium text-gray-700 border border-gray-200 rounded-full hover:bg-gray-50 transition-colors cursor-pointer"
-          >
-            Message
-          </button>
+          <div className="flex items-center gap-3">
+            <SafetyActions userId={req.user_id} name={person?.name ?? null} kind="request" targetId={req.id} onBlocked={onBlocked} />
+            <button
+              onClick={onMessage}
+              className="px-3 py-1.5 text-xs font-medium text-gray-700 border border-gray-200 rounded-full hover:bg-gray-50 transition-colors cursor-pointer"
+            >
+              Message
+            </button>
+          </div>
         )}
       </div>
     </motion.div>
@@ -689,6 +695,7 @@ export default function RequestsPage() {
                   ownerEmail={user?.email}
                   person={people[req.user_id]}
                   onRemove={handleRemove}
+                  onBlocked={() => setRequests((prev) => prev.filter((r) => r.user_id !== req.user_id))}
                   onMessage={user && user.id !== req.user_id ? () => setMessageTarget(req.user_id) : undefined}
                 />
               ))}

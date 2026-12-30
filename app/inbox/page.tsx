@@ -6,6 +6,7 @@ import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 import { fetchPeople, type Person } from "@/lib/people";
+import SafetyActions from "@/components/SafetyActions";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,6 +75,8 @@ export default function Inbox() {
   const [mobileShowThread, setMobileShowThread] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // ── Data fetching ──────────────────────────────────────────────────────────
@@ -86,7 +89,7 @@ export default function Inbox() {
   const fetchData = useCallback(async () => {
     if (!user) return;
 
-    const [msgsResult, notifsResult] = await Promise.all([
+    const [msgsResult, notifsResult, blocksResult] = await Promise.all([
       supabase
         .from("messages")
         .select("*, listing:listings(id, title, address, type, user_id)")
@@ -96,9 +99,11 @@ export default function Inbox() {
         .select("*, listing:listings(title, address, type, price)")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false }),
+      supabase.from("blocks").select("blocked_id"),
     ]);
 
     if (msgsResult.data) setAllMessages(msgsResult.data as DbMessage[]);
+    if (blocksResult.data) setBlockedIds(new Set(blocksResult.data.map((b) => b.blocked_id)));
     if (notifsResult.data) setNotifications(notifsResult.data as Notification[]);
 
     setFetching(false);
@@ -141,7 +146,7 @@ export default function Inbox() {
 
     for (const msg of allMessages) {
       const otherId = msg.sender_id === user.id ? msg.recipient_id : msg.sender_id;
-      if (!otherId) continue;
+      if (!otherId || blockedIds.has(otherId)) continue;
       const key = `${msg.listing_id}__${otherId}`;
       const listing = msg.listing as { id: number; title?: string | null; address: string; type: string; user_id: string } | null;
 
@@ -149,7 +154,7 @@ export default function Inbox() {
         map.set(key, {
           key,
           listing_id: msg.listing_id,
-          listing_address: listing?.title ?? listing?.address ?? `Listing #${msg.listing_id}`,
+          listing_address: listing?.title ?? listing?.address ?? "Listing unavailable",
           listing_type: listing?.type ?? "",
           listing_user_id: listing?.user_id ?? "",
           other_user_id: otherId,
@@ -164,7 +169,7 @@ export default function Inbox() {
       const bLast = b.messages[b.messages.length - 1]?.created_at ?? "";
       return bLast.localeCompare(aLast);
     });
-  }, [allMessages, user]);
+  }, [allMessages, user, blockedIds]);
 
   const selectedConv = conversations.find((c) => c.key === selectedConvKey) ?? null;
   const firstConversationKey = conversations[0]?.key;
@@ -187,6 +192,7 @@ export default function Inbox() {
     setSending(true);
     const content = replyText.trim();
     setReplyText("");
+    setSendError(false);
     const { data, error } = await supabase
       .from("messages")
       .insert({
@@ -200,6 +206,7 @@ export default function Inbox() {
     setSending(false);
     if (error || !data) {
       setReplyText(content);
+      setSendError(true);
       return;
     }
     addMessage(data as DbMessage);
@@ -310,7 +317,7 @@ export default function Inbox() {
                     return (
                       <button
                         key={conv.key}
-                        onClick={() => { setSelectedConvKey(conv.key); setMobileShowThread(true); }}
+                        onClick={() => { setSelectedConvKey(conv.key); setMobileShowThread(true); setSendError(false); }}
                         className={`w-full text-left px-4 py-3.5 border-b border-black/[0.04] transition-colors cursor-pointer ${
                           isSelected ? "bg-gray-50" : "hover:bg-gray-50/70"
                         }`}
@@ -359,6 +366,18 @@ export default function Inbox() {
                         <p className="text-xs text-gray-500 mt-0.5 truncate">
                           {selectedConv.listing_address}{selectedConv.listing_type && ` · ${selectedConv.listing_type}`}
                         </p>
+                        <SafetyActions
+                          key={selectedConv.key}
+                          userId={selectedConv.other_user_id}
+                          name={other?.name ?? null}
+                          kind="conversation"
+                          targetId={selectedConv.listing_id}
+                          onBlocked={() => {
+                            setBlockedIds((prev) => new Set(prev).add(selectedConv.other_user_id));
+                            setSelectedConvKey(null);
+                            setMobileShowThread(false);
+                          }}
+                        />
                       </div>
                       <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
                         <Link
@@ -395,6 +414,7 @@ export default function Inbox() {
                     </div>
 
                     {/* Reply box */}
+                    {sendError && <p role="alert" className="px-5 pb-2 text-xs text-red-500">Your message couldn&apos;t be sent.</p>}
                     <div className="px-4 py-3 border-t border-black/[0.06] flex gap-2 flex-shrink-0">
                       <input
                         type="text"
@@ -452,11 +472,13 @@ export default function Inbox() {
                           </span>
                         </div>
                         <p className="text-base font-semibold text-gray-900 truncate">
-                          {notif.listing?.title ?? notif.listing?.address ?? `Listing #${notif.listing_id}`}
+                          {notif.listing?.title ?? notif.listing?.address ?? "Listing unavailable"}
                         </p>
-                        <p className="text-sm text-gray-500 mt-0.5 capitalize">
-                          {notif.listing?.type} · ${notif.listing?.price?.toLocaleString()}/mo
-                        </p>
+                        {notif.listing && (
+                          <p className="text-sm text-gray-500 mt-0.5 capitalize">
+                            {notif.listing.type} · ${notif.listing.price?.toLocaleString()}/mo
+                          </p>
+                        )}
                         {notif.reason && <p className="text-sm text-gray-500 mt-2 leading-relaxed">{notif.reason}</p>}
                       </div>
                       <div className="flex flex-col items-end gap-1 flex-shrink-0">
