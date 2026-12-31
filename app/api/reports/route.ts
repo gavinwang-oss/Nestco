@@ -1,22 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { escapeHtml } from "@/lib/escapeHtml";
+import { sendEmail, SUPPORT_EMAIL } from "@/lib/email";
 import { REPORT_REASONS, type ReportKind, type ReportReason } from "@/lib/reports";
-import { supabase } from "@/lib/supabase";
+import { requireUser } from "@/lib/requireUser";
 
 const REPORTS_PER_DAY = 10;
-const SUPPORT_EMAIL = "support@nestco.ai";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KINDS: ReportKind[] = ["listing", "request", "conversation"];
 
 // Saves a report for the admin page and emails a summary to support.
 export async function POST(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-    if (!token) return NextResponse.json({ error: "Please log in first." }, { status: 401 });
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-    if (authError || !user) return NextResponse.json({ error: "Please log in first." }, { status: 401 });
+    const auth = await requireUser(req);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
 
     const body = await req.json();
     const kind = body?.kind as ReportKind;
@@ -94,28 +91,20 @@ export async function POST(req: NextRequest) {
         admin.from("profiles").select("name").eq("user_id", reportedId).maybeSingle(),
         admin.auth.admin.getUserById(reportedId),
       ]);
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.nestco.ai";
-      const row = (label: string, value: string) =>
-        `<p style="margin:0 0 12px"><strong>${label}</strong><br>${escapeHtml(value).replace(/\n/g, "<br>")}</p>`;
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: "Nestco <noreply@nestco.ai>",
-          to: SUPPORT_EMAIL,
-          subject: `Report #${report.id}: ${REPORT_REASONS[reason]}`,
-          html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:560px;font-size:14px;color:#222;line-height:1.5">
-            <h1 style="font-size:18px">New ${kind} report</h1>
-            ${row("Reason", REPORT_REASONS[reason])}
-            ${row("Details from the reporter", details || "None given")}
-            ${row("Reported person", `${profile?.name?.trim() || "No name"} (${account.user?.email ?? "no email"})`)}
-            ${row("Reported by", user.email ?? "Unknown")}
-            ${row("What was reported", snapshot.slice(0, 3000))}
-            <p><a href="${appUrl}/admin?tab=reports">Review on the admin page</a></p>
-          </div>`,
-        }),
+      await sendEmail({
+        to: SUPPORT_EMAIL,
+        subject: `Report #${report.id}: ${REPORT_REASONS[reason]}`,
+        heading: `New ${kind} report`,
+        lines: [
+          `Reason: ${REPORT_REASONS[reason]}`,
+          `Details from the reporter: ${details || "None given"}`,
+          `Reported person: ${profile?.name?.trim() || "No name"} (${account.user?.email ?? "no email"})`,
+          `Reported by: ${user.email ?? "Unknown"}`,
+          `What was reported:\n${snapshot.slice(0, 3000)}`,
+        ],
+        button: { label: "Review on the admin page", path: "/admin?tab=reports" },
+        why: "Sent to Nestco support for every new report.",
       });
-      if (!res.ok) console.error(`Report ${report.id} email failed:`, res.status, await res.text());
     } catch (error) {
       console.error(`Report ${report.id} email failed:`, error);
     }

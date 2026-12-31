@@ -3,6 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
+import StoredImage from "@/components/StoredImage";
+import { allowsGenderPreference } from "@/lib/listingFilters";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -86,8 +88,7 @@ function ViewModal({ listing, onClose, onEdit }: {
         {/* Photo */}
         <div className={`relative h-48 sm:h-56 ${hasPhotos ? "" : `bg-gradient-to-br ${GRADIENTS_LOCAL[listing.id % GRADIENTS_LOCAL.length]}`} sm:rounded-t-3xl overflow-hidden`}>
           {hasPhotos && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={listing.photos[photoIndex]} alt={listing.address} className="w-full h-full object-cover" />
+            <StoredImage src={listing.photos[photoIndex]} alt={listing.address} className="w-full h-full object-cover" />
           )}
           <div className="absolute top-3 left-3 px-2.5 py-1 bg-black/70 backdrop-blur-sm rounded-full text-white text-xs font-medium">
             {listing.type}
@@ -214,7 +215,7 @@ function EditModal({ listing, onClose, onSave }: {
       utilities_included: utilitiesIncluded,
       pets,
       parking,
-      gender_preference: genderPreference,
+      gender_preference: allowsGenderPreference(type) ? genderPreference : "any",
       photos,
     };
     const { error } = await supabase.from("listings").update(updates).eq("id", listing.id);
@@ -244,8 +245,7 @@ function EditModal({ listing, onClose, onSave }: {
               <div className="flex gap-2 flex-wrap mb-2">
                 {photos.map((url, i) => (
                   <div key={i} className="relative w-20 h-20 rounded-xl overflow-hidden border border-gray-200 group">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt="" className="w-full h-full object-cover" />
+                    <StoredImage src={url} alt="" className="w-full h-full object-cover" />
                     {i === 0 && (
                       <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/60 rounded text-white text-[9px] font-medium leading-none">Cover</span>
                     )}
@@ -344,7 +344,7 @@ function EditModal({ listing, onClose, onSave }: {
           </div>
 
           {/* Gender preference */}
-          <div>
+          {allowsGenderPreference(type) && <div>
             <label className="text-xs font-medium text-gray-500 mb-1.5 block">Gender preference</label>
             <div className="flex gap-2">
               {[{ label: "Any", value: "any" }, { label: "Female only", value: "female" }, { label: "Male only", value: "male" }].map((opt) => (
@@ -354,7 +354,7 @@ function EditModal({ listing, onClose, onSave }: {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* Description */}
           <div>
@@ -469,8 +469,7 @@ export default function MyListings() {
                 <div key={listing.id} className="bg-white rounded-2xl border border-black/[0.06] shadow-sm overflow-hidden flex">
                   <button onClick={() => setViewingListing(listing)} className="w-28 sm:w-36 flex-shrink-0 cursor-pointer">
                     {hasPhoto ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={listing.photos[0]} alt={listing.address} className="w-full h-full object-cover" />
+                      <StoredImage src={listing.photos[0]} alt={listing.address} className="w-full h-full object-cover" />
                     ) : (
                       <div className={`w-full h-full bg-gradient-to-br ${gradient} min-h-[120px]`} />
                     )}

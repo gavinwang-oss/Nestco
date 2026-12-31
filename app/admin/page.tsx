@@ -6,6 +6,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/lib/supabase";
 import Navbar from "@/components/Navbar";
 import AdminReports from "@/components/AdminReports";
+import AdminUsers from "@/components/AdminUsers";
+import type { AdminUser } from "@/lib/adminUsers";
 import type { AdminReport } from "@/lib/reports";
 import Link from "next/link";
 import {
@@ -63,7 +65,7 @@ type Listing = {
   utilities_included: boolean;
 };
 
-type Tab = "overview" | "listings" | "reports";
+type Tab = "overview" | "listings" | "users" | "reports";
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -375,6 +377,27 @@ export default function AdminPage() {
     shouldFetch ? "/api/admin/reports" : null,
     authedFetch
   );
+  const { data: usersData, error: usersError, mutate: mutateUsers } = useSWR(
+    shouldFetch ? "/api/admin/users" : null,
+    authedFetch
+  );
+  const users: AdminUser[] = usersData?.users ?? [];
+
+  const setSuspended = async (id: string, label: string, suspended: boolean) => {
+    let reason: string | null = "";
+    if (suspended) {
+      reason = prompt(`Suspend ${label}? They lose access right away and their posts are hidden.\n\nReason (only admins see this):`);
+      if (reason === null) return;
+    } else if (!confirm(`Lift the suspension for ${label}? Their posts become visible again.`)) return;
+    const res = await fetch("/api/admin/users", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: id, suspended, reason }),
+    });
+    if (!res.ok) alert((await res.json().catch(() => null))?.error ?? "That didn't work. Please try again.");
+    await mutateUsers();
+  };
+
   const reports: AdminReport[] = reportsData?.reports ?? [];
   const openReports = reports.filter((r) => r.status === "open").length;
 
@@ -419,6 +442,7 @@ export default function AdminPage() {
   const tabs: { key: Tab; label: string }[] = [
     { key: "overview", label: "Overview" },
     { key: "listings", label: "Listings" },
+    { key: "users", label: "Users" },
     { key: "reports", label: openReports ? `Reports (${openReports})` : "Reports" },
   ];
 
@@ -437,6 +461,7 @@ export default function AdminPage() {
             onClick={() => {
               mutateListings();
               mutateReports();
+              mutateUsers();
             }}
             className="text-xs font-medium text-gray-500 hover:text-gray-900 px-3 py-1.5 border border-gray-200 rounded-lg hover:border-gray-300 transition-colors"
           >
@@ -493,6 +518,12 @@ export default function AdminPage() {
             onDelete={handleDelete}
             deleting={deleting}
           />
+        ) : tab === "users" ? (
+          usersError ? (
+            <p className="text-sm text-red-500">Couldn&apos;t load users. Refresh to try again.</p>
+          ) : (
+            <AdminUsers users={users} onSetSuspended={setSuspended} />
+          )
         ) : tab === "reports" ? (
           reportsError ? (
             <p className="text-sm text-red-500">Couldn&apos;t load reports. Refresh to try again.</p>
@@ -502,6 +533,9 @@ export default function AdminPage() {
               liveListingIds={new Set(listings.map((l) => l.id))}
               onSetStatus={setReportStatus}
               onRemoveListing={handleDelete}
+              suspendedIds={new Set(users.filter((u) => u.suspension).map((u) => u.id))}
+              adminIds={new Set(users.filter((u) => u.admin).map((u) => u.id))}
+              onSuspend={(id, label) => setSuspended(id, label, true)}
             />
           )
         ) : null}

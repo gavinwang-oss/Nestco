@@ -1,7 +1,9 @@
-// Shared by the browse page and the public count route, so the number a logged-out
-// visitor sees always matches what they get after logging in.
+// Browse filters, and rules about listings shared by pages and API routes.
 
 export const LISTING_TYPES = ["Private Room", "Shared Room", "Entire Studio", "Entire 1BR", "Entire 2BR"] as const;
+
+/** "Female only" and "male only" are for shared homes. Fair housing law doesn't allow them for whole units. */
+export const allowsGenderPreference = (type: string | null) => type === "Private Room" || type === "Shared Room";
 
 export type ListingFilters = {
   from: string; // move-in, YYYY-MM-DD

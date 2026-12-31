@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import Navbar from "@/components/Navbar";
+import StoredImage from "@/components/StoredImage";
 
 type Listing = {
   id: number;
@@ -135,7 +136,7 @@ export default function ListingDetail() {
           <div className="relative h-72 bg-gradient-to-br from-amber-100 to-orange-200">
             {hasPhotos && (
               <>
-                <img
+                <StoredImage
                   src={listing.photos[photoIndex]}
                   alt={listing.address}
                   className="w-full h-full object-cover"

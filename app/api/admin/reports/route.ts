@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   ]);
   const names = new Map((profiles ?? []).map((p) => [p.user_id, p.name as string | null]));
   const emails = new Map(ids.map((id, i) => [id, accounts[i].data.user?.email ?? null]));
-  const person = (id: string | null) => ({ name: (id && names.get(id)) || null, email: (id && emails.get(id)) || null });
+  const person = (id: string | null) => ({ id, name: (id && names.get(id)) || null, email: (id && emails.get(id)) || null });
 
   const reports: AdminReport[] = data.map((r) => ({
     id: r.id,

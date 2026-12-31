@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
-import { escapeHtml } from "@/lib/escapeHtml";
-import { blockedUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
+import { sendMatchEmail } from "@/lib/email";
+import { hiddenUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
+import { requireUser } from "@/lib/requireUser";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -22,16 +23,9 @@ function parseScoreResponse(raw: string): { score?: unknown; reason?: unknown } 
 
 export async function POST(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-    if (!token) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-    const userClient = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    );
-    const { data: { user }, error: authError } = await userClient.auth.getUser(token);
-    if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireUser(req);
+    if ("error" in auth) return auth.error;
+    const { user } = auth;
 
     const { requestId } = await req.json();
     if (!requestId) return NextResponse.json({ error: "requestId is required" }, { status: 400 });
@@ -44,7 +38,7 @@ export async function POST(req: NextRequest) {
     if (!(await claimMatchScan(supabase, user.id))) {
       return NextResponse.json({ error: "Daily matching limit reached" }, { status: 429 });
     }
-    const blocked = await blockedUserIds(supabase, user.id);
+    const blocked = await hiddenUserIds(supabase, user.id);
 
     const { data: currentListings } = await supabase
       .from("listings")
@@ -68,8 +62,6 @@ Available from: ${request.available_from || "Not specified"}
 Max walk to campus (minutes): ${request.max_walk_minutes || "Not specified"}
 Pets required: ${request.pets != null ? (request.pets ? "Yes" : "No") : "Not specified"}
 `.trim();
-
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.nestco.ai";
 
     const scoreResults = await Promise.all(
       listings.map(async (listing) => {
@@ -124,30 +116,13 @@ Description: ${listing.description}
         });
         if (notifyError) return; // already notified about this pair
 
-        const { data: { user: lister } } = await supabase.auth.admin.getUserById(listing.user_id);
-        if (lister?.email) {
-          await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: { "Authorization": `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-            body: JSON.stringify({
-              from: "Nestco <noreply@nestco.ai>",
-              to: lister.email,
-              subject: "A student is looking for a place like yours on Nestco",
-              html: `
-                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 24px; background: #ffffff;">
-                  <table cellpadding="0" cellspacing="0" style="margin-bottom: 32px;"><tr>
-                    <td style="width: 32px; height: 32px; background: #000; border-radius: 8px; text-align: center; vertical-align: middle;"><span style="color: white; font-size: 14px; font-weight: 700; line-height: 32px;">N</span></td>
-                    <td style="padding-left: 10px; font-size: 17px; font-weight: 600; color: #111; vertical-align: middle;">nestco</td>
-                  </tr></table>
-                  <h1 style="font-size: 22px; font-weight: 700; color: #0f0f0f; margin: 0 0 8px;">Someone is looking for a place like yours</h1>
-                  <p style="font-size: 15px; color: #555; margin: 0 0 8px; line-height: 1.5;">A new housing request matches your listing at <strong>${escapeHtml(listing.address)}</strong>.</p>
-                  <p style="font-size: 14px; color: #777; margin: 0 0 28px; line-height: 1.5;">${escapeHtml(reason)}</p>
-                  <a href="${appUrl}/requests" style="display: inline-block; background: #000; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 100px;">View request →</a>
-                  <p style="font-size: 12px; color: #aaa; margin-top: 40px;"><a href="${appUrl}" style="color: #aaa;">nestco.ai</a></p>
-                </div>`,
-            }),
-          }).catch(() => {});
-        }
+        await sendMatchEmail(supabase, listing.user_id, {
+          subject: "A student is looking for a place like yours on Nestco",
+          heading: "Someone is looking for a place like yours",
+          lines: [`A new housing request matches your listing at ${listing.address}.`, reason],
+          button: { label: "View request", path: "/requests" },
+          why: "You're receiving this because you posted a listing on Nestco.",
+        });
       })
     );
 

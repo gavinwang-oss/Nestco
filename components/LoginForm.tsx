@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/nextPath";
@@ -73,6 +74,11 @@ export default function LoginForm({ next = "/", buttonLabel = "Send magic link" 
       >
         {loading ? "Sending..." : buttonLabel}
       </button>
+      <p className="text-xs text-gray-500 text-center leading-relaxed">
+        By continuing, you confirm you&apos;re 18 or older and agree to our{" "}
+        <Link href="/tos" target="_blank" className="underline underline-offset-2 text-gray-700">Terms</Link> and{" "}
+        <Link href="/privacy" target="_blank" className="underline underline-offset-2 text-gray-700">Privacy Policy</Link>.
+      </p>
     </form>
   );
 }

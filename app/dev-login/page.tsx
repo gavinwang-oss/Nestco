@@ -1,24 +1,22 @@
 "use client";
 
-import { useState } from "react";
-
-const DEV_EMAILS = [
-  "developer@nestco.edu",
-  "gavin_wang@berkeley.edu",
-];
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 
 // This page is intentionally local-only. In production the API returns 404.
 export default function DevLoginPage() {
-  if (process.env.NODE_ENV === "production") {
-    return null;
-  }
+  const router = useRouter();
+  const [emails, setEmails] = useState<string[]>([]);
   const [loading, setLoading] = useState<string | null>(null);
-  const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function getLink(email: string) {
+  useEffect(() => {
+    fetch("/api/dev-login").then((r) => (r.ok ? r.json() : null)).then((d) => setEmails(d?.emails ?? []));
+  }, []);
+
+  async function logIn(email: string) {
     setLoading(email);
-    setLink(null);
     setError(null);
     try {
       const res = await fetch("/api/dev-login", {
@@ -28,13 +26,17 @@ export default function DevLoginPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed");
-      setLink(data.link);
+      const { error: loginError } = await supabase.auth.verifyOtp({ type: "magiclink", token_hash: data.token });
+      if (loginError) throw loginError;
+      router.push("/");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Unknown error");
     } finally {
       setLoading(null);
     }
   }
+
+  if (emails.length === 0) return null;
 
   return (
     <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: "#F4F2EC" }}>
@@ -47,30 +49,21 @@ export default function DevLoginPage() {
         </div>
 
         <p className="text-sm text-gray-500 mb-5">
-          Generate a magic link for a test account. Admin-only.
+          Click an account to log in here. No email needed.
         </p>
 
         <div className="flex flex-col gap-2">
-          {DEV_EMAILS.map((email) => (
+          {emails.map((email) => (
             <button
               key={email}
-              onClick={() => getLink(email)}
-              disabled={loading === email}
+              onClick={() => logIn(email)}
+              disabled={loading !== null}
               className="w-full px-4 py-2.5 rounded-xl text-sm font-medium bg-black/[0.05] hover:bg-black/[0.09] text-gray-800 transition-colors disabled:opacity-50 text-left"
             >
-              {loading === email ? "Generating…" : email}
+              {loading === email ? "Logging in..." : email}
             </button>
           ))}
         </div>
-
-        {link && (
-          <a
-            href={link}
-            className="mt-5 block w-full text-center px-4 py-3 rounded-xl text-sm font-semibold bg-black text-white hover:bg-gray-800 transition-colors"
-          >
-            Log in now →
-          </a>
-        )}
 
         {error && (
           <p className="mt-4 text-sm text-red-500">{error}</p>

@@ -3,7 +3,9 @@
 import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import LegalLinks from "@/components/LegalLinks";
 import Navbar from "@/components/Navbar";
+import StoredImage from "@/components/StoredImage";
 import OnboardingTooltip from "@/components/OnboardingTooltip";
 import ListingFilterBar from "@/components/ListingFilterBar";
 import LoginForm from "@/components/LoginForm";
@@ -13,7 +15,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { fetchPeople, needsName, saveName, type Person } from "@/lib/people";
 import { loginPath } from "@/lib/nextPath";
 import {
-  berkeleyToday, filtersToParams, formatDay, hasFilters, matchesFilters, parseFilters, type ListingFilters,
+  allowsGenderPreference, berkeleyToday, filtersToParams, formatDay, hasFilters, matchesFilters, parseFilters, type ListingFilters,
 } from "@/lib/listingFilters";
 
 type Listing = {
@@ -315,7 +317,7 @@ function ListingDetail({
             className="fixed inset-0 z-[9999] bg-black/95 flex items-center justify-center"
             onClick={() => setLightboxOpen(false)}
           >
-            <img
+            <StoredImage
               src={listing.photos[photoIndex]}
               alt={listing.address}
               className="max-h-screen max-w-screen object-contain"
@@ -356,7 +358,7 @@ function ListingDetail({
         {/* Photo */}
         <div className={`relative aspect-[16/9] ${listing.photos?.length > 0 ? "" : `bg-gradient-to-br ${GRADIENTS[listing.id % GRADIENTS.length]}`}`}>
           {listing.photos?.length > 0 && (
-            <img
+            <StoredImage
               src={listing.photos[photoIndex]}
               alt={listing.address}
               className="w-full h-full object-cover cursor-zoom-in"
@@ -417,7 +419,7 @@ function ListingDetail({
           </div>
 
           <div className="flex flex-wrap gap-2 mb-5">
-            <Pill label={listing.gender_preference === "female" ? "Female only" : listing.gender_preference === "male" ? "Male only" : "Any gender"} />
+            {allowsGenderPreference(listing.type) && <Pill label={listing.gender_preference === "female" ? "Female only" : listing.gender_preference === "male" ? "Male only" : "Any gender"} />}
             {listing.furnished && <Pill label="Furnished" />}
             {listing.parking && <Pill label="Parking" />}
             {listing.pets && <Pill label="Pets OK" />}
@@ -530,33 +532,8 @@ function ListingDetail({
   );
 }
 
-/** What logged-out visitors get instead of listings: a count for their filters, and login. */
-function LoginGate({ filters, nextPath, forListing }: { filters: ListingFilters; nextPath: string; forListing: boolean }) {
-  const [count, setCount] = useState<number | null>(null);
-  const query = filtersToParams(filters).toString();
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      fetch(`/api/listings/count?${query}`, { signal: controller.signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => setCount(typeof d?.count === "number" ? d.count : null))
-        .catch(() => {});
-    }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [query]);
-
-  const sublets = `${count} sublet${count === 1 ? "" : "s"}`;
-  const heading = forListing
-    ? "Log in to see this sublet"
-    : count === null
-    ? "Log in to see sublets"
-    : count === 0
-    ? "Nothing matches yet"
-    : hasFilters(filters)
-    ? `${sublets} match${count === 1 ? "es" : ""} your search`
-    : `${sublets} available`;
-
+/** What logged-out visitors get instead of listings. */
+function LoginGate({ nextPath, forListing }: { nextPath: string; forListing: boolean }) {
   return (
     <div className="relative">
       {/* Empty shapes only. Never put real listing data here: it would reach the browser. */}
@@ -574,13 +551,9 @@ function LoginGate({ filters, nextPath, forListing }: { filters: ListingFilters;
       </div>
       <div className="absolute inset-x-0 top-6 sm:top-12 flex justify-center px-2">
         <div className="bg-white rounded-3xl border border-black/[0.06] shadow-xl p-6 sm:p-7 w-full max-w-sm text-center">
-          <h2 aria-live="polite" className="text-lg font-bold text-gray-950 mb-1">{heading}</h2>
-          <p className="text-sm text-gray-500 mb-5">
-            {count === 0 && !forListing
-              ? "Try wider dates or a higher price, or join now and check back."
-              : "Nestco is only open to students. Use your .edu email, no password needed."}
-          </p>
-          <LoginForm next={nextPath} buttonLabel={count && !forListing ? "Email me a link to see them" : "Email me a login link"} />
+          <h2 className="text-lg font-bold text-gray-950 mb-1">Log in to see {forListing ? "this sublet" : "sublets"}</h2>
+          <p className="text-sm text-gray-500 mb-5">Nestco is only open to students. Use your .edu email, no password needed.</p>
+          <LoginForm next={nextPath} buttonLabel="Email me a login link" />
           <p className="text-xs text-gray-400 mt-3">New here? This creates your free account.</p>
         </div>
       </div>
@@ -757,7 +730,7 @@ function BrowseContent() {
             </div>
 
             {authLoading ? null : !user ? (
-              <LoginGate filters={filters} nextPath={browsePath(listingId)} forListing={!!listingId} />
+              <LoginGate nextPath={browsePath(listingId)} forListing={!!listingId} />
             ) : (
               <>
                 {profileLoaded && !profileBannerDismissed && profileIncomplete && (
@@ -828,6 +801,7 @@ function BrowseContent() {
           </>
         )}
       </main>
+      <LegalLinks />
     </div>
   );
 }
@@ -860,7 +834,7 @@ function ListingCard({
         className="block"
       >
         <div className={`h-32 sm:h-40 ${photo ? "" : `bg-gradient-to-br ${GRADIENTS[listing.id % GRADIENTS.length]}`}`}>
-          {photo && <img src={photo} alt="" className="w-full h-full object-cover" />}
+          {photo && <StoredImage src={photo} alt="" className="w-full h-full object-cover" />}
         </div>
         <div className="p-3.5">
           <p className="text-base font-bold text-gray-900">

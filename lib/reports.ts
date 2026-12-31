@@ -19,7 +19,7 @@ export type AdminReport = {
   snapshot: string;
   status: "open" | "reviewed";
   created_at: string;
-  reported: { name: string | null; email: string | null };
-  reporter: { name: string | null; email: string | null };
+  reported: { id: string | null; name: string | null; email: string | null };
+  reporter: { id: string | null; name: string | null; email: string | null };
   total_reports: number; // about this person, from anyone
 };

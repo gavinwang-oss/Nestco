@@ -4,13 +4,10 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
-import AuthModal, { AuthTab } from "@/components/AuthModal";
 import { supabase } from "@/lib/supabase";
 
 export default function Navbar() {
   const { user, loading, signOut } = useAuth();
-  const [authOpen, setAuthOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<AuthTab>("login");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const pathname = usePathname();
@@ -24,11 +21,6 @@ export default function Navbar() {
       .eq("read", false)
       .then(({ count }) => setUnreadCount(count ?? 0));
   }, [user, pathname]);
-
-  const openAuth = (tab: AuthTab) => {
-    setAuthTab(tab);
-    setAuthOpen(true);
-  };
 
   const initials = user?.email?.[0].toUpperCase() ?? "?";
 
@@ -50,25 +42,6 @@ export default function Navbar() {
             {badge > 9 ? "9+" : badge}
           </span>
         )}
-      </Link>
-    );
-  };
-
-  // Mobile icon-only nav link
-  const mobileNavLink = (href: string, icon: React.ReactNode, label: string) => {
-    const active = pathname === href || (href !== "/" && pathname.startsWith(href));
-    return (
-      <Link
-        href={href}
-        title={label}
-        className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg transition-all min-w-[44px] min-h-[44px] justify-center ${
-          active
-            ? "text-gray-900"
-            : "text-gray-400"
-        }`}
-      >
-        {icon}
-        <span className="text-[9px] font-medium">{label}</span>
       </Link>
     );
   };
@@ -248,12 +221,6 @@ export default function Navbar() {
           </div>
         </div>
       )}
-
-      <AuthModal
-        isOpen={authOpen}
-        onClose={() => setAuthOpen(false)}
-        defaultTab={authTab}
-      />
     </>
   );
 }

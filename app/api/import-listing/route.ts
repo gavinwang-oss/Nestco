@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { berkeleyToday, LISTING_TYPES } from "@/lib/listingFilters";
+import { allowsGenderPreference, berkeleyToday, LISTING_TYPES } from "@/lib/listingFilters";
+import { requireUser } from "@/lib/requireUser";
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -51,17 +52,14 @@ const text = (value: unknown, max: number) => (typeof value === "string" && valu
 
 export async function POST(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-    if (!token) return NextResponse.json({ error: "Please log in first." }, { status: 401 });
-
+    const auth = await requireUser(req);
+    if ("error" in auth) return auth.error;
+    const { user, token } = auth;
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
       { global: { headers: { Authorization: `Bearer ${token}` } } }
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-    if (authError || !user) return NextResponse.json({ error: "Please log in first." }, { status: 401 });
 
     const body = await req.json();
     const post = typeof body?.text === "string" ? body.text.trim() : "";
@@ -110,7 +108,7 @@ export async function POST(req: NextRequest) {
         roommate_genders: raw.roommate_genders,
         roommate_age_min: intInRange(raw.roommate_age_min, 16, 99),
         roommate_age_max: intInRange(raw.roommate_age_max, 16, 99),
-        gender_preference: raw.gender_preference,
+        gender_preference: allowsGenderPreference(raw.type) ? raw.gender_preference : "any",
         utilities_included: raw.utilities_included,
         furnished: raw.furnished,
         parking: raw.parking,

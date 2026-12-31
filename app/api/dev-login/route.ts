@@ -2,10 +2,16 @@ import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
 // Hardcoded list of accounts that can be accessed via /dev-login.
-// Never include real user accounts here.
-const DEV_EMAILS = ["developer@nestco.edu", "gavin_wang@berkeley.edu"];
+// The first is an ordinary student account; its email arrives in the second one's inbox.
+const DEV_EMAILS = ["gavin_wang+dev@berkeley.edu", "gavin_wang@berkeley.edu", "developer@nestco.edu"];
 
-// Generates a magic link for a test account without sending an email.
+export async function GET() {
+  if (process.env.NODE_ENV !== "development") return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json({ emails: DEV_EMAILS });
+}
+
+// Generates a login for a test account without sending an email. /dev-login uses
+// the token to sign in on the local site.
 // Only works locally (NODE_ENV === 'development') for whitelisted dev emails.
 export async function POST(req: NextRequest) {
   if (process.env.NODE_ENV !== "development") {
@@ -28,14 +34,11 @@ export async function POST(req: NextRequest) {
   const { data, error } = await admin.auth.admin.generateLink({
     type: "magiclink",
     email,
-    options: {
-      redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback?next=/`,
-    },
   });
 
-  if (error || !data.properties?.action_link) {
+  if (error || !data.properties?.hashed_token) {
     return NextResponse.json({ error: error?.message ?? "Failed" }, { status: 500 });
   }
 
-  return NextResponse.json({ link: data.properties.action_link });
+  return NextResponse.json({ token: data.properties.hashed_token });
 }

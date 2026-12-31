@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import StoredImage from "@/components/StoredImage";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -204,7 +205,7 @@ export default function Saved() {
                     onClick={compareMode ? undefined : () => router.push(`/?listing=${listing.id}`)}
                   >
                     {hasPhoto && (
-                      <img src={listing.photos[0]} alt={listing.address} className="w-full h-full object-cover" />
+                      <StoredImage src={listing.photos[0]} alt={listing.address} className="w-full h-full object-cover" />
                     )}
                     <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-black/70 backdrop-blur-sm rounded-full text-white text-[10px] font-medium capitalize">
                       {listing.type}

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
+import { allowsGenderPreference } from "@/lib/listingFilters";
 import { needsName, saveName } from "@/lib/people";
 
 const STEPS = ["Basics", "The place", "Roommates", "Details"];
@@ -274,7 +275,7 @@ export default function Create() {
           dwinelle_distance: form.dwinelle_distance
             ? Number(form.dwinelle_distance)
             : null,
-          gender_preference: form.gender_preference,
+          gender_preference: allowsGenderPreference(form.type) ? form.gender_preference : "any",
           num_roommates: form.num_roommates ? Number(form.num_roommates) : 0,
           roommate_genders: form.roommate_genders || null,
           roommate_age_min: form.roommate_age_min
@@ -557,7 +558,7 @@ export default function Create() {
             {/* ── Step 3: Roommates ── */}
             {step === 2 && (
               <div className="flex flex-col gap-6">
-                <div>
+                {allowsGenderPreference(form.type) && <div>
                   <label className="text-xs font-medium text-gray-500 block mb-2">
                     Gender preference
                   </label>
@@ -581,7 +582,7 @@ export default function Create() {
                       </button>
                     ))}
                   </div>
-                </div>
+                </div>}
 
                 <div>
                   <label className="text-xs font-medium text-gray-500 block mb-1.5">

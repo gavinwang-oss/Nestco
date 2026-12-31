@@ -9,11 +9,17 @@ export default function AdminReports({
   liveListingIds,
   onSetStatus,
   onRemoveListing,
+  suspendedIds,
+  adminIds,
+  onSuspend,
 }: {
   reports: AdminReport[];
   liveListingIds: Set<number>;
   onSetStatus: (id: number, status: AdminReport["status"]) => Promise<void>;
   onRemoveListing: (listingId: number) => Promise<void>;
+  suspendedIds: Set<string>;
+  adminIds: Set<string>;
+  onSuspend: (id: string, label: string) => Promise<void>;
 }) {
   const [showReviewed, setShowReviewed] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
@@ -73,6 +79,11 @@ export default function AdminReports({
                     <button disabled={busy === r.id} onClick={() => act(r.id, () => onRemoveListing(r.target_id))} className={`${button} text-red-600`}>Remove listing</button>
                   </>
                 )}
+                {r.reported.id && (suspendedIds.has(r.reported.id) ? (
+                  <span className="px-3 py-1.5 text-xs text-red-600">Suspended</span>
+                ) : !adminIds.has(r.reported.id) && (
+                  <button disabled={busy === r.id} onClick={() => act(r.id, () => onSuspend(r.reported.id!, person(r.reported)))} className={`${button} text-red-600`}>Suspend person</button>
+                ))}
               </div>
             </div>
           );

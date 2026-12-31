@@ -15,12 +15,15 @@ export async function claimMatchScan(admin: SupabaseClient, userId: string): Pro
   return data === true;
 }
 
-/** Everyone this user has blocked or been blocked by. */
-export async function blockedUserIds(admin: SupabaseClient, userId: string): Promise<Set<string>> {
-  const { data, error } = await admin
-    .from("blocks")
-    .select("blocker_id, blocked_id")
-    .or(`blocker_id.eq.${userId},blocked_id.eq.${userId}`);
-  if (error) throw error;
-  return new Set(data.map((b) => (b.blocker_id === userId ? b.blocked_id : b.blocker_id)));
+/** Everyone to leave out of this user's matches: blocks in either direction, and suspended users. */
+export async function hiddenUserIds(admin: SupabaseClient, userId: string): Promise<Set<string>> {
+  const [blocks, suspensions] = await Promise.all([
+    admin.from("blocks").select("blocker_id, blocked_id").or(`blocker_id.eq.${userId},blocked_id.eq.${userId}`),
+    admin.from("suspensions").select("user_id"),
+  ]);
+  if (blocks.error || suspensions.error) throw blocks.error ?? suspensions.error;
+  return new Set([
+    ...blocks.data.map((b) => (b.blocker_id === userId ? b.blocked_id : b.blocker_id)),
+    ...suspensions.data.map((s) => s.user_id),
+  ]);
 }

@@ -2,7 +2,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
+import StoredImage from "@/components/StoredImage";
 import BlockedPeople from "@/components/BlockedPeople";
+import { toJpegBlob } from "@/lib/imageUtils";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -26,6 +28,7 @@ export default function ProfilePage() {
   const [fetching, setFetching] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -61,18 +64,26 @@ export default function ProfilePage() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!user || !e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
-    const ext = file.name.split(".").pop() ?? "jpg";
-    const path = `${user.id}/avatar.${ext}`;
+    const path = `${user.id}/avatar.jpg`;
 
     setUploading(true);
+    setPhotoError("");
+    // Converting also removes the location phones save inside photos
+    const jpeg = await toJpegBlob(file, 0.85, 512).catch(() => null);
+    if (!jpeg) {
+      setPhotoError("Your browser can't open that photo. Choose a JPEG or PNG instead.");
+      setUploading(false);
+      return;
+    }
     const { error: uploadError } = await supabase.storage
       .from("avatars")
-      .upload(path, file, { upsert: true });
+      .upload(path, jpeg, { upsert: true, contentType: "image/jpeg" });
+    if (uploadError) setPhotoError("Your photo couldn't be uploaded. Please try again.");
 
     if (!uploadError) {
       const { data: urlData } = supabase.storage.from("avatars").getPublicUrl(path);
       if (urlData?.publicUrl) {
-        setAvatarUrl(urlData.publicUrl);
+        setAvatarUrl(`${urlData.publicUrl}?t=${Date.now()}`); // new address, so the old photo isn't reused
       }
     }
     setUploading(false);
@@ -135,8 +146,7 @@ export default function ProfilePage() {
               title="Click to upload photo"
             >
               {avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+                <StoredImage src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
               ) : (
                 <span className="text-xl font-semibold text-gray-500">
                   {initials || "?"}
@@ -149,6 +159,7 @@ export default function ProfilePage() {
               )}
             </button>
             <p className="text-xs text-gray-400 mt-2">Click to upload photo</p>
+            {photoError && <p role="alert" className="text-xs text-red-500 mt-1 text-center">{photoError}</p>}
             <input
               ref={fileInputRef}
               type="file"
