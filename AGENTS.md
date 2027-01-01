@@ -45,10 +45,11 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 - `app/api/admin/users/route.ts` — Lists accounts; PATCH suspends or lifts a suspension. Admins can't be suspended.
 - `app/api/admin/post-for/route.ts` — "Post for someone" admin tab (`components/AdminPostFor.tsx`). Creates an account under the person's .edu email and posts their sublet in it, with their written consent, then emails them. POST checks and returns photo upload slots; PUT publishes.
 - **Every route for signed-in users starts with `requireUser()`** (`lib/requireUser.ts`), and admin routes with `requireAdmin()`. Both refuse suspended people.
-- **Emails** go through `lib/email.ts`, which escapes text, adds a plain-text version, and adds an unsubscribe link to match emails (`sendMatchEmail`).
+- **Emails** go through `lib/email.ts`, which escapes text, adds a plain-text version, and adds an unsubscribe link to match emails (`sendMatchEmail`). Put `emailTime()` in the subject of any email someone can get more than once: Gmail groups emails with the same subject and hides what repeats, including the button. The login email is a Supabase template, which uses a reference code for the same reason.
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
 - `app/api/dev-login/route.ts` — Dev-only (returns 404 in production). POST with `{ email }` from hardcoded allowlist (`gavin_wang+dev@berkeley.edu`, an ordinary student account; `gavin_wang@berkeley.edu`, an admin; `developer@nestco.edu`, an older student account with no inbox). Returns a one-time login token.
 - `app/api/notify/message/route.ts` — "New message" email via Resend. Takes `recipient_id` and `listing_id`; only emails about messages the caller really sent, once per message (`messages.notified_at`).
+- `app/api/cron/unused-photos/route.ts` — Vercel runs it daily (`vercel.json`). Deletes photos that no listing has used for 50 days, tracked in `unused_photos`.
 - `app/api/reports/route.ts` — Saves a report (listing, request or conversation), with a snapshot of what was reported, and emails support@nestco.ai. 10 per day per user. Admins review at `/admin?tab=reports` through `app/api/admin/reports/route.ts`.
 
 ## Database (Supabase)
@@ -65,7 +66,7 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 | `matches` (unused) | Lister and renter | `set_match_interest()` only. A row exists only once interest was mutual |
 | `notifications` | Owner | Server creates; owner can only set `read` |
 | `blocks` | The blocker | The blocker. Never tell someone they were blocked |
-| `chat_usage`, `daily_usage`, `reports`, `suspensions`, `email_preferences`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
+| `chat_usage`, `daily_usage`, `reports`, `suspensions`, `email_preferences`, `unused_photos`, `workspace_members`, `workspace_tasks`, `Waitlist`, `pending_listings` | Server only | Server only |
 
 - **Never add emails to a table users can read.** Look them up in the API route with `auth.admin.getUserById`.
 - **Who can message:** a renter can message a listing's owner. An owner can message someone with an open request, or continue an existing conversation about that listing.

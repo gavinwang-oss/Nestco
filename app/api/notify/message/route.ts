@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { sendEmail } from "@/lib/email";
+import { emailTime, sendEmail } from "@/lib/email";
 import { requireUser } from "@/lib/requireUser";
 
 export async function POST(req: NextRequest) {
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     const listingLabel = listing?.title ?? listing?.address ?? `Listing #${listing_id}`;
     await sendEmail({
       to: recipient.email,
-      subject: "You have a new message on Nestco",
+      subject: `${senderName} messaged you on Nestco (${emailTime()})`,
       heading: "New message",
       lines: [`${senderName} sent you a message about ${listingLabel}.`],
       button: { label: "View message", path: "/inbox" },

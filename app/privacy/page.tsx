@@ -10,7 +10,7 @@ export default function PrivacyPolicyPage() {
       <div className="max-w-2xl mx-auto w-full px-4 py-10">
         <div className="mb-8">
           <h1 className="text-2xl font-bold text-gray-950 tracking-tight">Privacy Policy</h1>
-          <p className="text-sm text-gray-500 mt-1">Last updated: December 31, 2026</p>
+          <p className="text-sm text-gray-500 mt-1">Last updated: January 1, 2027</p>
         </div>
 
         <div className="bg-white rounded-2xl border border-black/[0.06] shadow-sm p-7 space-y-6 text-sm text-gray-700 leading-relaxed">
@@ -90,7 +90,7 @@ export default function PrivacyPolicyPage() {
           <section>
             <h2 className="text-base font-semibold text-gray-900 mb-2">7. How long we keep it</h2>
             <p className="mt-2">
-              We keep your information while your account is open. When you delete a listing or request, it is removed from the site and our active database. Reports, with a copy of what was reported, may be kept after that for safety. An archive of data from before December 30, 2026 is stored separately and is not visible to users. Our providers may keep backups and logs for a limited time.
+              We keep your information while your account is open. When you delete a listing or request, it is removed from the site and our active database. Photos that are no longer on a listing are kept in private storage for about 50 days, where other users cannot see them, and then deleted. Reports, with a copy of what was reported, may be kept after that for safety. An archive of data from before December 30, 2026 is stored separately and is not visible to users. Our providers may keep backups and logs for a limited time.
             </p>
           </section>
 

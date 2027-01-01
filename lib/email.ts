@@ -14,6 +14,16 @@ type Email = {
   unsubscribeToken?: string;
 };
 
+/**
+ * The time in Berkeley, to put in the subject of emails someone can get repeatedly. Gmail groups
+ * emails with the same subject and hides the parts that repeat, including the button.
+ */
+export function emailTime() {
+  return new Date().toLocaleString("en-US", {
+    timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+}
+
 /** Sends one email through Resend. Returns false, and logs why, if it wasn't accepted. */
 export async function sendEmail({ to, subject, heading, lines, button, why, unsubscribeToken }: Email): Promise<boolean> {
   const link = APP_URL + button.path;
@@ -44,13 +54,15 @@ export async function sendEmail({ to, subject, heading, lines, button, why, unsu
       body: JSON.stringify({
         from: "Nestco <noreply@nestco.ai>",
         reply_to: SUPPORT_EMAIL,
-        to, subject, html, text,
-        ...(unsubscribe && {
-          headers: {
+        to, html, text,
+        subject: subject.replace(/\s+/g, " ").slice(0, 200), // a line break would get the email refused
+        headers: {
+          "X-Entity-Ref-ID": crypto.randomUUID(), // asks Gmail not to group this with similar emails
+          ...(unsubscribe && {
             "List-Unsubscribe": `<${APP_URL}/api/unsubscribe${query}>`,
             "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-          },
-        }),
+          }),
+        },
       }),
     });
     if (!res.ok) console.error("Email failed:", res.status, await res.text());
