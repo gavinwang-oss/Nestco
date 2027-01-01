@@ -355,13 +355,13 @@ function ListingDetail({
           </div>
         )}
 
-        {/* Photo */}
-        <div className={`relative aspect-[16/9] ${listing.photos?.length > 0 ? "" : `bg-gradient-to-br ${GRADIENTS[listing.id % GRADIENTS.length]}`}`}>
+        {/* Photo. Shown whole, never cropped: most are tall phone photos */}
+        <div className={`relative aspect-square sm:aspect-[4/3] ${listing.photos?.length > 0 ? "bg-gray-100" : `bg-gradient-to-br ${GRADIENTS[listing.id % GRADIENTS.length]}`}`}>
           {listing.photos?.length > 0 && (
             <StoredImage
               src={listing.photos[photoIndex]}
               alt={listing.address}
-              className="w-full h-full object-cover cursor-zoom-in"
+              className="w-full h-full object-contain cursor-zoom-in"
               onClick={() => setLightboxOpen(true)}
             />
           )}
@@ -384,7 +384,7 @@ function ListingDetail({
               >
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M5 3L9 7L5 11" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </button>
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 px-2 py-1.5 bg-black/50 rounded-full">
                 {listing.photos.map((_, i) => (
                   <button key={i} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setPhotoIndex(i); }}
                     className={`w-1.5 h-1.5 rounded-full transition-all cursor-pointer ${i === photoIndex ? "bg-white" : "bg-white/50"}`}
