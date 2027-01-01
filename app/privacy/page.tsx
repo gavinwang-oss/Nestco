@@ -39,7 +39,7 @@ export default function PrivacyPolicyPage() {
             <h2 className="text-base font-semibold text-gray-900 mb-2">2. How we use it</h2>
             <ul className="list-disc list-outside pl-5 mt-2 space-y-1 text-gray-600">
               <li>To show listings and requests, deliver messages and suggest matches.</li>
-              <li>To send login links, message alerts and match alerts. You can turn match alerts off from any match email.</li>
+              <li>To send login links, message alerts and match alerts. You can turn message and match alerts off in your profile, or from any of those emails.</li>
               <li>To prevent fraud and abuse, review reports, enforce our Terms and follow the law.</li>
             </ul>
           </section>

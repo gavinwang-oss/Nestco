@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import StoredImage from "@/components/StoredImage";
 import BlockedPeople from "@/components/BlockedPeople";
+import EmailSettings from "@/components/EmailSettings";
 import { toJpegBlob } from "@/lib/imageUtils";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/contexts/AuthContext";
@@ -242,6 +243,7 @@ export default function ProfilePage() {
           )}
         </div>
 
+        <EmailSettings />
         <BlockedPeople />
 
         <p className="text-xs text-gray-400 mt-5 text-center leading-relaxed">

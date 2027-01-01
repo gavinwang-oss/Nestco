@@ -26,12 +26,12 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 | `/create` | `app/create/page.tsx` | Post a new listing (multi-step form with photo upload). Pasting an existing post pre-fills it. End date is required. |
 | `/inbox` | `app/inbox/page.tsx` | Two-panel DM interface — conversation list left, thread right. Shows first name and school. |
 | `/requests` | `app/requests/page.tsx` | Browse and post housing requests |
-| `/profile` | `app/profile/page.tsx` | Edit profile (name, age, major, year, gender, bio, avatar) |
+| `/profile` | `app/profile/page.tsx` | Edit profile (name, age, major, year, gender, bio, avatar), turn message and match emails on or off (`components/EmailSettings.tsx`), unblock people |
 | `/my-listings` | `app/my-listings/page.tsx` | Manage your own listings — view, edit (full field + photo CRUD + photo reorder via EditModal), delete. Shows red "Expired" badge when `available_to` < today. |
 | `/saved` | `app/saved/page.tsx` | Saved/bookmarked listings |
 | `/tos` | `app/tos/page.tsx` | Terms of Service. Contact: support@nestco.ai |
 | `/privacy` | `app/privacy/page.tsx` | Privacy Policy. **Update it whenever you collect new data, show data to more people, or add a provider that receives data.** |
-| `/unsubscribe` | `app/unsubscribe/page.tsx` | Turns off match emails, using the token in the email link. No login needed. |
+| `/unsubscribe` | `app/unsubscribe/page.tsx` | Turns off match emails, or message emails with `?type=messages`, using the token in the email link. No login needed. |
 | `/about` | `app/about/page.tsx` | About us — public page; "Berkeley students building a free housing resource for students." Linked in the Navbar (logged-in and logged-out). |
 | `/login` | `app/login/page.tsx` | Magic link login and signup, using `components/LoginForm.tsx`. `?next=` is where to go afterwards. |
 | `/dev-login` | `app/dev-login/page.tsx` | Dev-only login tool (returns null in production). One click signs you in on the local site as a dev account, without an email. |
@@ -45,10 +45,11 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 - `app/api/admin/users/route.ts` — Lists accounts; PATCH suspends or lifts a suspension. Admins can't be suspended.
 - `app/api/admin/post-for/route.ts` — "Post for someone" admin tab (`components/AdminPostFor.tsx`). Creates an account under the person's .edu email and posts their sublet in it, with their written consent, then emails them. POST checks and returns photo upload slots; PUT publishes.
 - **Every route for signed-in users starts with `requireUser()`** (`lib/requireUser.ts`), and admin routes with `requireAdmin()`. Both refuse suspended people.
-- **Emails** go through `lib/email.ts`, which escapes text, adds a plain-text version, and adds an unsubscribe link to match emails (`sendMatchEmail`). Put `emailTime()` in the subject of any email someone can get more than once: Gmail groups emails with the same subject and hides what repeats, including the button. The login email is a Supabase template, which uses a reference code for the same reason.
+- **Emails** go through `lib/email.ts`, which escapes text, adds a plain-text version, and adds an unsubscribe link to emails people can turn off. Send those with `sendOptionalEmail()`, which checks the person's setting. Put `emailTime()` in the subject of any email someone can get more than once: Gmail groups emails with the same subject and hides what repeats, including the button. The login email is a Supabase template, which uses a reference code for the same reason.
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
 - `app/api/dev-login/route.ts` — Dev-only (returns 404 in production). POST with `{ email }` from hardcoded allowlist (`gavin_wang+dev@berkeley.edu`, an ordinary student account; `gavin_wang@berkeley.edu`, an admin; `developer@nestco.edu`, an older student account with no inbox). Returns a one-time login token.
 - `app/api/notify/message/route.ts` — "New message" email via Resend. Takes `recipient_id` and `listing_id`; only emails about messages the caller really sent, once per message (`messages.notified_at`).
+- `app/api/email-preferences/route.ts` — Reads and changes your own email settings (`message_emails`, `match_emails`).
 - `app/api/cron/unused-photos/route.ts` — Vercel runs it daily (`vercel.json`). Deletes photos that no listing has used for 50 days, tracked in `unused_photos`.
 - `app/api/reports/route.ts` — Saves a report (listing, request or conversation), with a snapshot of what was reported, and emails support@nestco.ai. 10 per day per user. Admins review at `/admin?tab=reports` through `app/api/admin/reports/route.ts`.
 

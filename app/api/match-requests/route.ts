@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
 import { isAdminEmail } from "@/lib/admin";
-import { emailTime, sendMatchEmail } from "@/lib/email";
+import { emailTime, sendOptionalEmail } from "@/lib/email";
 import { hiddenUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
 import { requireUser } from "@/lib/requireUser";
 
@@ -145,7 +145,7 @@ Pets required: ${request.pets != null ? (request.pets ? "Yes" : "No") : "Not spe
         });
         if (notifyError) return; // already notified about this pair
 
-        await sendMatchEmail(supabase, request.user_id, {
+        await sendOptionalEmail(supabase, request.user_id, "match_emails", {
           subject: `New listing match on Nestco: ${listing.address} (${emailTime()})`,
           heading: "New listing match",
           lines: [`A new listing matches your housing request: ${listing.address}`, reason],

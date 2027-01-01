@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
-import { emailTime, sendMatchEmail } from "@/lib/email";
+import { emailTime, sendOptionalEmail } from "@/lib/email";
 import { hiddenUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
 import { requireUser } from "@/lib/requireUser";
 
@@ -116,7 +116,7 @@ Description: ${listing.description}
         });
         if (notifyError) return; // already notified about this pair
 
-        await sendMatchEmail(supabase, listing.user_id, {
+        await sendOptionalEmail(supabase, listing.user_id, "match_emails", {
           subject: `A student is looking for a place like yours on Nestco (${emailTime()})`,
           heading: "Someone is looking for a place like yours",
           lines: [`A new housing request matches your listing at ${listing.address}.`, reason],

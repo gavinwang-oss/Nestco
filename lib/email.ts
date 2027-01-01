@@ -11,7 +11,7 @@ type Email = {
   lines: string[]; // plain text; escaped here
   button: { label: string; path: string };
   why: string; // why they are getting this
-  unsubscribeToken?: string;
+  unsubscribe?: string; // the query string for the "Stop these emails" link
 };
 
 /**
@@ -25,10 +25,9 @@ export function emailTime() {
 }
 
 /** Sends one email through Resend. Returns false, and logs why, if it wasn't accepted. */
-export async function sendEmail({ to, subject, heading, lines, button, why, unsubscribeToken }: Email): Promise<boolean> {
+export async function sendEmail({ to, subject, heading, lines, button, why, unsubscribe: query }: Email): Promise<boolean> {
   const link = APP_URL + button.path;
-  const query = unsubscribeToken ? `?token=${unsubscribeToken}` : "";
-  const unsubscribe = unsubscribeToken ? `${APP_URL}/unsubscribe${query}` : null;
+  const unsubscribe = query ? `${APP_URL}/unsubscribe?${query}` : null;
   const paragraphs = lines
     .map((line) => `<p style="font-size:15px;color:#555;margin:0 0 12px;line-height:1.5">${escapeHtml(line).replace(/\n/g, "<br>")}</p>`)
     .join("");
@@ -41,7 +40,7 @@ export async function sendEmail({ to, subject, heading, lines, button, why, unsu
   ${paragraphs}
   <a href="${link}" style="display:inline-block;margin-top:16px;background:#000;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:100px">${escapeHtml(button.label)}</a>
   <p style="font-size:12px;color:#767676;margin-top:40px;line-height:1.6">${escapeHtml(why)}<br>
-    <a href="${APP_URL}" style="color:#767676">nestco.ai</a>${unsubscribe ? ` · <a href="${unsubscribe}" style="color:#767676">Stop these emails</a>` : ""}</p>
+    <a href="${APP_URL}" style="color:#767676">nestco.ai</a>${unsubscribe ? ` · <a href="${escapeHtml(unsubscribe)}" style="color:#767676">Stop these emails</a>` : ""}</p>
 </div>`;
   // Spam filters mark down emails that have no plain-text version
   const text = [heading, ...lines, `${button.label}: ${link}`, why, unsubscribe && `Stop these emails: ${unsubscribe}`]
@@ -59,7 +58,7 @@ export async function sendEmail({ to, subject, heading, lines, button, why, unsu
         headers: {
           "X-Entity-Ref-ID": crypto.randomUUID(), // asks Gmail not to group this with similar emails
           ...(unsubscribe && {
-            "List-Unsubscribe": `<${APP_URL}/api/unsubscribe${query}>`,
+            "List-Unsubscribe": `<${APP_URL}/api/unsubscribe?${query}>`,
             "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
           }),
         },
@@ -73,13 +72,17 @@ export async function sendEmail({ to, subject, heading, lines, button, why, unsu
   }
 }
 
-/** Emails someone about a match, unless they turned those emails off. */
-export async function sendMatchEmail(admin: SupabaseClient, userId: string, email: Omit<Email, "to" | "unsubscribeToken">) {
+/** Sends an email people can turn off, unless they did. The setting is its column in email_preferences. */
+export async function sendOptionalEmail(
+  admin: SupabaseClient, userId: string, setting: "message_emails" | "match_emails", email: Omit<Email, "to" | "unsubscribe">
+) {
   await admin.from("email_preferences").upsert({ user_id: userId }, { onConflict: "user_id", ignoreDuplicates: true });
-  const [{ data: prefs }, { data: account }] = await Promise.all([
-    admin.from("email_preferences").select("token, match_emails").eq("user_id", userId).maybeSingle(),
+  const [{ data: prefs, error }, { data: account }] = await Promise.all([
+    admin.from("email_preferences").select("token, message_emails, match_emails").eq("user_id", userId).maybeSingle(),
     admin.auth.admin.getUserById(userId),
   ]);
-  if (!prefs?.match_emails || !account.user?.email) return;
-  await sendEmail({ ...email, to: account.user.email, unsubscribeToken: prefs.token });
+  if (error) console.error("Email not sent, couldn't read preferences:", error.message);
+  if (!prefs?.[setting] || !account.user?.email) return;
+  const unsubscribe = `token=${prefs.token}${setting === "message_emails" ? "&type=messages" : ""}`;
+  await sendEmail({ ...email, to: account.user.email, unsubscribe });
 }

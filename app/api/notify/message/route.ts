@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { emailTime, sendEmail } from "@/lib/email";
+import { emailTime, sendOptionalEmail } from "@/lib/email";
 import { requireUser } from "@/lib/requireUser";
 
 export async function POST(req: NextRequest) {
@@ -47,13 +47,8 @@ export async function POST(req: NextRequest) {
       .from("profiles").select("name").eq("user_id", user.id).maybeSingle();
     const senderName = senderProfile?.name?.trim().split(/\s+/)[0] || "Someone";
 
-    // Look up recipient email
-    const { data: { user: recipient } } = await serviceClient.auth.admin.getUserById(recipient_id);
-    if (!recipient?.email) return NextResponse.json({ ok: true }, { status: 200 });
-
     const listingLabel = listing?.title ?? listing?.address ?? `Listing #${listing_id}`;
-    await sendEmail({
-      to: recipient.email,
+    await sendOptionalEmail(serviceClient, recipient_id, "message_emails", {
       subject: `${senderName} messaged you on Nestco (${emailTime()})`,
       heading: "New message",
       lines: [`${senderName} sent you a message about ${listingLabel}.`],
