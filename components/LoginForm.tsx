@@ -32,7 +32,13 @@ export default function LoginForm({ next = "/", buttonLabel = "Send magic link" 
       });
       if (otpError) {
         const isRateLimit = otpError.message.toLowerCase().includes("rate") || otpError.status === 429;
-        setError(isRateLimit ? "Too many attempts. Please wait a few minutes and try again." : otpError.message);
+        // Each address has to wait a minute between links. Otherwise the whole site is sending too many.
+        const wait = otpError.message.match(/after (\d+) second/)?.[1];
+        setError(
+          wait ? `A login link was requested for this email less than a minute ago. Check your inbox and spam, or try again in ${wait} seconds.`
+          : isRateLimit ? "We can't send more login emails right now. Please try again in a few minutes."
+          : otpError.message
+        );
         return;
       }
       setSent(true);

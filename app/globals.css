@@ -20,6 +20,13 @@ body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
+/* iPhones zoom in, and stay zoomed, when you tap a field with text smaller than 16px */
+@media (pointer: coarse) {
+  input, textarea, select {
+    font-size: 16px;
+  }
+}
+
 @keyframes floatY {
   0%, 100% {
     transform: translateY(0px);
