@@ -45,6 +45,7 @@ export default function AdminUsers({
               </p>
               <p className="text-xs text-gray-500 mt-0.5">
                 Joined {new Date(u.created_at).toLocaleDateString()} · {u.listings} listing{u.listings === 1 ? "" : "s"}
+                {!u.logged_in && <span className="text-amber-700"> · hasn&apos;t logged in yet</span>}
                 {u.reports > 0 && <span className="text-red-600"> · reported {u.reports} time{u.reports === 1 ? "" : "s"}</span>}
               </p>
               {u.suspension && (

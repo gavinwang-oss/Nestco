@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/lib/supabase";
 import Navbar from "@/components/Navbar";
+import AdminPostFor from "@/components/AdminPostFor";
 import AdminReports from "@/components/AdminReports";
 import AdminUsers from "@/components/AdminUsers";
 import type { AdminUser } from "@/lib/adminUsers";
@@ -65,7 +66,7 @@ type Listing = {
   utilities_included: boolean;
 };
 
-type Tab = "overview" | "listings" | "users" | "reports";
+type Tab = "overview" | "listings" | "users" | "post" | "reports";
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -443,6 +444,7 @@ export default function AdminPage() {
     { key: "overview", label: "Overview" },
     { key: "listings", label: "Listings" },
     { key: "users", label: "Users" },
+    { key: "post", label: "Post for someone" },
     { key: "reports", label: openReports ? `Reports (${openReports})` : "Reports" },
   ];
 
@@ -490,7 +492,7 @@ export default function AdminPage() {
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex gap-1 mb-6 bg-gray-100 rounded-lg p-1 w-fit">
+        <div className="flex flex-wrap gap-1 mb-6 bg-gray-100 rounded-lg p-1 w-fit">
           {tabs.map((t) => (
             <button
               key={t.key}
@@ -524,6 +526,8 @@ export default function AdminPage() {
           ) : (
             <AdminUsers users={users} onSetSuspended={setSuspended} />
           )
+        ) : tab === "post" ? (
+          <AdminPostFor onPosted={() => { mutateListings(); mutateUsers(); }} />
         ) : tab === "reports" ? (
           reportsError ? (
             <p className="text-sm text-red-500">Couldn&apos;t load reports. Refresh to try again.</p>

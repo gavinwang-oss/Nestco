@@ -31,7 +31,7 @@ export default function PrivacyPolicyPage() {
               <li>Technical data: our hosting providers record IP addresses, browser type and request times to run and protect the site.</li>
             </ul>
             <p className="mt-2">
-              Photos are converted on your device before upload, which removes the location phones save inside them.
+              If you ask us to post a sublet for you, a Nestco administrator creates your account with the email, name and listing details you gave us. Photos are converted on your device before upload, which removes the location phones save inside them.
             </p>
           </section>
 

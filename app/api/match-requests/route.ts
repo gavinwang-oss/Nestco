@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
+import { isAdminEmail } from "@/lib/admin";
 import { sendMatchEmail } from "@/lib/email";
 import { hiddenUserIds, claimMatchScan, MAX_CANDIDATES } from "@/lib/matchLimits";
 import { requireUser } from "@/lib/requireUser";
@@ -51,22 +52,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Listing not found" }, { status: 404 });
     }
 
-    // Verify the caller owns the listing
-    if (listing.user_id !== user.id) {
+    // Verify the caller owns the listing, or is an admin who posted it for them
+    if (listing.user_id !== user.id && !isAdminEmail(user.email)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    if (!(await claimMatchScan(supabase, user.id))) {
+    if (!(await claimMatchScan(supabase, listing.user_id))) {
       return NextResponse.json({ error: "Daily matching limit reached" }, { status: 429 });
     }
-    const blocked = await hiddenUserIds(supabase, user.id);
+    const blocked = await hiddenUserIds(supabase, listing.user_id);
 
     const { data: openRequests, error: requestsError } = await supabase
       .from("requests")
       .select("*")
       .eq("is_active", true)
       .gt("expires_at", new Date().toISOString())
-      .neq("user_id", user.id)
+      .neq("user_id", listing.user_id)
       .order("created_at", { ascending: false })
       .limit(MAX_CANDIDATES);
 

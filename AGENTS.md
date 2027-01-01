@@ -43,6 +43,7 @@ Nestco is a UC Berkeley student sublet marketplace. Students filter listings by 
 - `app/api/people/route.ts` — First name and school for listing owners, people with open requests, and people you've messaged with. Uses the service role: never add full names, emails or other profile fields.
 - `app/api/me/route.ts` — `{ admin, suspended }` for the signed-in user. Only for display.
 - `app/api/admin/users/route.ts` — Lists accounts; PATCH suspends or lifts a suspension. Admins can't be suspended.
+- `app/api/admin/post-for/route.ts` — "Post for someone" admin tab (`components/AdminPostFor.tsx`). Creates an account under the person's .edu email and posts their sublet in it, with their written consent, then emails them. POST checks and returns photo upload slots; PUT publishes.
 - **Every route for signed-in users starts with `requireUser()`** (`lib/requireUser.ts`), and admin routes with `requireAdmin()`. Both refuse suspended people.
 - **Emails** go through `lib/email.ts`, which escapes text, adds a plain-text version, and adds an unsubscribe link to match emails (`sendMatchEmail`).
 - `app/api/match-requests/route.ts` — Called after a new listing is created. Requires Bearer token + ownership check. Scores all active requests against the listing using Claude and inserts into `notifications` table.
@@ -138,7 +139,7 @@ Conversations are grouped by `${listing_id}__${other_user_id}` from the current 
 - Uploads must go in a folder named after the user's id, or storage rejects them.
 
 ### match-requests security
-The `/api/match-requests` endpoint verifies the Bearer token, fetches the listing, and checks `listing.user_id === user.id` before proceeding. Returns 401/403 otherwise. Both matching routes share 5 scans per user per day and score at most 50 candidates (`lib/matchLimits.ts`); over the limit they return 429 and the listing or request still gets posted.
+The `/api/match-requests` endpoint verifies the Bearer token, fetches the listing, and checks that the caller owns it or is an admin before proceeding. Returns 401/403 otherwise. Both matching routes share 5 scans per user per day and score at most 50 candidates (`lib/matchLimits.ts`); over the limit they return 429 and the listing or request still gets posted.
 
 ## Navbar / access model
 - The app is launched: any authenticated user can access Browse (`/`), Requests, My listings, Saved, Inbox, and Profile — all shown in `Navbar.tsx` (desktop + mobile). The logo and the "Browse" link point to `/`.

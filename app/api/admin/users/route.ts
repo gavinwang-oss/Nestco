@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient, type User } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import type { AdminUser } from "@/lib/adminUsers";
 import { isAdminEmail } from "@/lib/admin";
+import { listAllUsers } from "@/lib/allUsers";
 import { requireAdmin } from "@/lib/requireAdmin";
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -17,13 +18,8 @@ export async function GET(req: NextRequest) {
   const auth = await requireAdmin(req);
   if ("error" in auth) return auth.error;
 
-  const accounts: User[] = [];
-  for (let page = 1; ; page++) {
-    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error) return NextResponse.json({ error: "Failed to fetch users" }, { status: 500 });
-    accounts.push(...data.users);
-    if (data.users.length < 1000) break;
-  }
+  const accounts = await listAllUsers(supabase).catch(() => null);
+  if (!accounts) return NextResponse.json({ error: "Failed to fetch users" }, { status: 500 });
   const [profiles, listings, reports, suspensions] = await Promise.all([
     supabase.from("profiles").select("user_id, name"),
     supabase.from("listings").select("user_id"),
@@ -44,6 +40,7 @@ export async function GET(req: NextRequest) {
       email: u.email ?? null,
       name: names.get(u.id) ?? null,
       created_at: u.created_at,
+      logged_in: !!u.last_sign_in_at,
       admin: isAdminEmail(u.email),
       listings: listingCounts.get(u.id) ?? 0,
       reports: reportCounts.get(u.id) ?? 0,
